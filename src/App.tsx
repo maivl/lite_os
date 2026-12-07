@@ -2,6 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
+import {
+  createTailscaleConfig,
+  handleTailscaleEvent,
+  openTailscaleLogin,
+  tailscaleLogout,
+  type TailscaleStatus,
+} from "./tailscale";
 
 // ─── Breeze SVG icons ──────────────────────────────────────
 const KickoffIcon = () => (
@@ -42,7 +49,23 @@ const PeekIcon = () => (
   </svg>
 );
 
-// ─── Clock component ───────────────────────────────────────
+// ─── Tailscale icon (color changes by state) ──────────────
+const TailscaleIcon = ({ state }: { state: TailscaleStatus["state"] }) => {
+  const color =
+    state === "running" ? "#27ae60" :
+    state === "needs-login" ? "#f67400" :
+    state === "error" ? "#da4453" :
+    state === "starting" ? "#3daee9" :
+    "#a1a9b1";
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+      <path d="M12 2L2 7v10l10 5 10-5V7L12 2z" stroke={color} strokeWidth="1.5" strokeLinejoin="round" />
+      <circle cx="12" cy="12" r="3" fill={color} />
+    </svg>
+  );
+};
+
+// ─── Clock ─────────────────────────────────────────────────
 function Clock() {
   const [now, setNow] = useState(new Date());
   useEffect(() => {
@@ -71,7 +94,43 @@ function BootScreen({ status, progress, logs }: { status: string; progress: numb
   );
 }
 
-// ─── Strip ANSI escape codes for pattern matching ─────────
+// ─── Tailscale popup ───────────────────────────────────────
+function TailscalePopup({ ts, onLogin, onLogout, onClose }: {
+  ts: TailscaleStatus; onLogin: () => void; onLogout: () => void; onClose: () => void;
+}) {
+  return (
+    <div className="kde-ts-popup" onClick={(e) => e.stopPropagation()}>
+      <div className="kde-ts-header">
+        <span>Tailscale</span>
+        <button onClick={onClose}>✕</button>
+      </div>
+      <div className="kde-ts-body">
+        {ts.state === "off" && <p>Tailscale is not enabled.</p>}
+        {ts.state === "loading" && <p>Starting Tailscale…</p>}
+        {ts.state === "needs-login" && (
+          <>
+            <p>Log in to add this device to your tailnet.</p>
+            <button className="kde-ts-login-btn" onClick={onLogin}>🔑 Log in with Tailscale</button>
+            <p className="kde-ts-hint">Opens OAuth in a new tab.</p>
+          </>
+        )}
+        {ts.state === "starting" && <p>Connecting to tailnet…</p>}
+        {ts.state === "running" && (
+          <>
+            <p className="kde-ts-ok">✓ Connected{ts.name ? ` as ${ts.name}` : ""}</p>
+            {ts.address && <p className="kde-ts-addr">{ts.address}</p>}
+            {ts.onlinePeers && ts.onlinePeers > 0 && <p>{ts.onlinePeers} peer(s) online</p>}
+            <button className="kde-ts-logout-btn" onClick={onLogout}>Log out</button>
+          </>
+        )}
+        {ts.state === "error" && <p className="kde-ts-err">✗ {ts.error || "Error"}</p>}
+        {ts.state === "stopped" && <p>Tailscale is stopped.</p>}
+      </div>
+    </div>
+  );
+}
+
+// ─── ANSI strip ────────────────────────────────────────────
 function stripAnsi(s: string): string {
   return s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
 }
@@ -85,46 +144,34 @@ export function App() {
   const [bootProgress, setBootProgress] = useState(0);
   const [bootLogs, setBootLogs] = useState<string[]>([]);
   const [maximized, setMaximized] = useState(true);
-
+  const [tsStatus, setTsStatus] = useState<TailscaleStatus>({ state: "off" });
+  const [tsPopupOpen, setTsPopupOpen] = useState(false);
+  const tsStatusRef = useRef<TailscaleStatus>({ state: "off" });
   const termRef = useRef<HTMLDivElement>(null);
   const workerRef = useRef<Worker | null>(null);
-  const termInstanceRef = useRef<Terminal | null>(null);
 
-  // Boot the kernel
   useEffect(() => {
     if (!termRef.current) return;
-
-    // Create xterm terminal
     const term = new Terminal({
       fontFamily: "'JetBrains Mono', 'Cascadia Code', monospace",
-      fontSize: 13,
-      cursorBlink: true,
+      fontSize: 13, cursorBlink: true,
       theme: { background: "#141618", foreground: "#fcfcfc", cursor: "#3daee9" },
     });
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
     term.open(termRef.current);
     fitAddon.fit();
-    termInstanceRef.current = term;
 
     const addLog = (line: string) => setBootLogs((prev) => [...prev, line]);
-
-    // ── Accumulated output buffer for boot detection ──
-    // kernel output arrives in chunks; "login:" may be split across messages
-    // or surrounded by ANSI escape codes. We accumulate and strip ANSI.
     let outputBuf = "";
     let bootDone = false;
-
     const finishBoot = () => {
       if (bootDone) return;
       bootDone = true;
-      setBootProgress(100);
-      setBootStatus("Ready");
-      setPhase("ready");
+      setBootProgress(100); setBootStatus("Ready"); setPhase("ready");
       addLog("✓ Boot complete — Alpine Linux is running");
     };
 
-    // Create kernel worker
     const worker = new Worker(new URL("./worker/kernel-worker.ts", import.meta.url), { type: "module" });
     workerRef.current = worker;
 
@@ -134,97 +181,71 @@ export function App() {
         case "output": {
           const text = new TextDecoder().decode(msg.data);
           term.write(text);
-
-          // Accumulate and strip ANSI for reliable pattern matching
           outputBuf += stripAnsi(text);
-          // Keep only the last 4KB to avoid unbounded growth
           if (outputBuf.length > 4096) outputBuf = outputBuf.slice(-4096);
-
-          // Update boot progress based on accumulated output
-          if (outputBuf.includes("Welcome to Alpine")) {
-            setBootProgress(80);
-            setBootStatus("Starting services...");
-          }
-          // Detect login prompt — check accumulated buffer, not per-chunk
-          // Alpine shows "localhost login:" or similar
-          if (outputBuf.match(/login:\s*$/m) || outputBuf.includes("login:")) {
-            finishBoot();
-          }
+          if (outputBuf.includes("Welcome to Alpine")) { setBootProgress(80); setBootStatus("Starting services..."); }
+          if (outputBuf.match(/login:\s*$/m) || outputBuf.includes("login:")) finishBoot();
           break;
         }
         case "ready":
-          setBootProgress(60);
-          setBootStatus("Booting Alpine Linux...");
+          setBootProgress(60); setBootStatus("Booting Alpine Linux...");
           addLog("✓ Kernel ready, booting Alpine...");
           break;
         case "error":
-          setPhase("error");
-          setBootStatus(`Error: ${msg.message}`);
+          setPhase("error"); setBootStatus(`Error: ${msg.message}`);
           addLog(`✗ ${msg.message}`);
           break;
+        case "tailscale": {
+          const ns = handleTailscaleEvent(msg.event, tsStatusRef.current);
+          tsStatusRef.current = ns;
+          setTsStatus(ns);
+          if (msg.event.type === "authurl") addLog("→ Tailscale: OAuth login needed — click Tailscale icon");
+          else if (msg.event.type === "status" && msg.event.status?.status === "Running") addLog("✓ Tailscale: connected");
+          else if (msg.event.type === "state") addLog("→ Tailscale: node identity saved");
+          break;
+        }
       }
     });
 
-    // Start boot
-    setBootStatus("Loading unkernel...");
-    setBootProgress(10);
+    setBootStatus("Loading unkernel..."); setBootProgress(10);
     addLog("→ Loading unkernel WASM kernel...");
     addLog("→ Creating virtual disk (OPFS)...");
-    addLog("→ Configuring Wisp network backend...");
+    addLog("→ Configuring Wisp network + Tailscale...");
 
+    const tsConfig = createTailscaleConfig({ hostname: "liteos" });
     worker.postMessage({
       type: "boot",
-      config: {
-        distro: "/alpine.erofs",
-        wispUrl: "wss://wisp.unkernel.dev",
-        memoryMiB: 256,
-      },
+      config: { distro: "/alpine.erofs", wispUrl: "wss://wisp.unkernel.dev", memoryMiB: 256, tailscale: tsConfig },
     });
-
-    setBootProgress(30);
+    setBootProgress(30); setTsStatus({ state: "loading" });
     addLog("→ Booting Alpine Linux 3.21...");
 
-    // ── Timeout fallback: show desktop after 30s even if login: not detected ──
-    // The kernel may boot successfully but output format may not match our patterns.
-    // Better to show the terminal than keep the user stuck on boot screen.
-    const bootTimeout = setTimeout(() => {
-      if (!bootDone) {
-        addLog("⚠ Boot detection timeout — showing terminal anyway");
-        finishBoot();
-      }
-    }, 30000);
-
-    // Terminal input → worker
+    const bootTimeout = setTimeout(() => { if (!bootDone) { addLog("⚠ Timeout — showing terminal"); finishBoot(); } }, 30000);
     term.onData((data) => worker.postMessage({ type: "input", data: new TextEncoder().encode(data) }));
-
-    // Resize handling
     const onResize = () => fitAddon.fit();
     window.addEventListener("resize", onResize);
-    return () => {
-      clearTimeout(bootTimeout);
-      window.removeEventListener("resize", onResize);
-      worker.terminate();
-      term.dispose();
-    };
+    return () => { clearTimeout(bootTimeout); window.removeEventListener("resize", onResize); worker.terminate(); term.dispose(); };
   }, []);
+
+  const handleTsLogin = () => { if (tsStatus.authUrl) openTailscaleLogin(tsStatus.authUrl); };
+  const handleTsLogout = () => {
+    tailscaleLogout();
+    workerRef.current?.postMessage({ type: "tailscale-logout" });
+    setTsStatus({ state: "off" }); setTsPopupOpen(false);
+  };
+
+  const tsTooltip = {
+    off: "Tailscale: off", loading: "Tailscale: starting…", "needs-login": "Tailscale: needs login",
+    starting: "Tailscale: connecting…", running: `Tailscale: connected${tsStatus.address ? ` (${tsStatus.address})` : ""}`,
+    stopped: "Tailscale: stopped", error: "Tailscale: error",
+  }[tsStatus.state];
 
   return (
     <div id="app">
-      {/* Wallpaper */}
       <div className="kde-wallpaper" />
-
-      {/* Desktop area */}
       <div id="desktop">
-        {/* Terminal window */}
-        <div
-          className="wm-window"
-          data-focused="true"
-          data-maximized={maximized}
-          style={maximized
-            ? { top: 0, left: 0, right: 0, bottom: 0, width: "100%", height: "100%" }
-            : { top: 40, left: 80, width: 720, height: 460 }}
-        >
-          {/* Breeze title bar */}
+        <div className="wm-window" data-focused="true" data-maximized={maximized}
+          style={maximized ? { top: 0, left: 0, right: 0, bottom: 0, width: "100%", height: "100%" } : { top: 40, left: 80, width: 720, height: 460 }}>
           <div className="kde-title">
             <button className="kde-wicon"><TerminalIcon /></button>
             <span className="kde-title-text">Terminal — Alpine Linux</span>
@@ -234,43 +255,34 @@ export function App() {
               <button className="kde-wbtn" data-kind="close" title="Close"><CloseIcon /></button>
             </div>
           </div>
-          {/* Terminal body */}
-          <div className="wm-body">
-            <div ref={termRef} className="kde-terminal" />
-          </div>
+          <div className="wm-body"><div ref={termRef} className="kde-terminal" /></div>
         </div>
       </div>
 
-      {/* KDE Panel */}
       <div className="kde-panel-strip" data-floating="true">
         <div className="kde-panel">
-          {/* Kickoff button */}
-          <button className="kde-kickoff-btn" title="Applications">
-            <KickoffIcon />
-          </button>
-
-          {/* Task manager */}
+          <button className="kde-kickoff-btn" title="Applications"><KickoffIcon /></button>
           <div className="kde-tasks">
-            <button className="kde-task" data-state={phase === "ready" ? "focus" : "normal"} title="Terminal">
-              <TerminalIcon />
-            </button>
+            <button className="kde-task" data-state={phase === "ready" ? "focus" : "normal"} title="Terminal"><TerminalIcon /></button>
           </div>
-
-          {/* Clock */}
+          <button className="kde-tray-btn" title={tsTooltip} onClick={() => setTsPopupOpen(!tsPopupOpen)}>
+            <TailscaleIcon state={tsStatus.state} />
+            {tsStatus.state === "needs-login" && <span className="kde-ts-badge" />}
+          </button>
           <Clock />
-
-          {/* Peek at desktop */}
           <button className="kde-showdesktop" title="Peek at Desktop"><PeekIcon /></button>
         </div>
       </div>
 
-      {/* Boot overlay */}
-      {phase === "booting" && (
-        <BootScreen status={bootStatus} progress={bootProgress} logs={bootLogs} />
+      {tsPopupOpen && (
+        <>
+          <div className="kde-ts-overlay" onClick={() => setTsPopupOpen(false)} />
+          <TailscalePopup ts={tsStatus} onLogin={handleTsLogin} onLogout={handleTsLogout} onClose={() => setTsPopupOpen(false)} />
+        </>
       )}
-      {phase === "error" && (
-        <BootScreen status={bootStatus} progress={100} logs={bootLogs} />
-      )}
+
+      {phase === "booting" && <BootScreen status={bootStatus} progress={bootProgress} logs={bootLogs} />}
+      {phase === "error" && <BootScreen status={bootStatus} progress={100} logs={bootLogs} />}
     </div>
   );
 }

@@ -98,3 +98,33 @@ body { font-family: var(--font-sans); background: var(--k-view); color: var(--k-
 /* ---- Terminal ---- */
 .kde-terminal { width: 100%; height: 100%; padding: 4px; }
 .kde-terminal .xterm { height: 100%; }
+
+/* ---- Tailscale ---- */
+.kde-tray-btn { display: flex; align-items: center; justify-content: center; width: 32px; height: 40px; border: none; border-radius: 6px; background: none; cursor: pointer; position: relative; }
+.kde-tray-btn:hover { background: var(--color-hover); }
+.kde-ts-badge { position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--k-neutral); }
+.kde-ts-overlay { position: fixed; inset: 0; z-index: 199; }
+.kde-ts-popup {
+  position: fixed; z-index: 200; bottom: 70px; right: 120px; width: 280px;
+  background: var(--k-surface); backdrop-filter: var(--k-surface-blur);
+  box-shadow: var(--k-surface-shadow); border-radius: 10px; overflow: hidden;
+}
+.kde-ts-header { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid var(--color-line); font-size: 14px; font-weight: 500; }
+.kde-ts-header button { border: none; background: none; cursor: pointer; color: var(--k-text-inactive); font-size: 14px; }
+.kde-ts-header button:hover { color: var(--k-text); }
+.kde-ts-body { padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+.kde-ts-body p { font-size: 13px; color: var(--k-text); line-height: 1.4; margin: 0; }
+.kde-ts-hint { font-size: 11px !important; color: var(--k-text-inactive) !important; }
+.kde-ts-ok { color: var(--k-positive) !important; }
+.kde-ts-err { color: var(--k-negative) !important; }
+.kde-ts-addr { font-family: monospace; font-size: 12px; color: var(--k-highlight); }
+.kde-ts-login-btn {
+  padding: 8px 14px; border: none; border-radius: 6px; cursor: pointer;
+  background: var(--k-highlight); color: var(--k-highlight-text); font-size: 13px; font-weight: 500;
+}
+.kde-ts-login-btn:hover { filter: brightness(1.1); }
+.kde-ts-logout-btn {
+  padding: 6px 14px; border: 1px solid var(--color-line); border-radius: 6px; cursor: pointer;
+  background: none; color: var(--k-text-inactive); font-size: 12px; margin-top: 4px;
+}
+.kde-ts-logout-btn:hover { background: var(--color-hover); color: var(--k-text); }

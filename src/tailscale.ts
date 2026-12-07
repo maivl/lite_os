@@ -1,121 +1,172 @@
 /**
- * Tailscale integration module
+ * Tailscale integration — simplified from unkernel.dev
  *
- * Tailscale is a mesh VPN based on WireGuard. In unkernel, the
- * Tailscale client runs as JavaScript inside the SDK — it talks to
- * the Tailscale coordination server over WebSocket and carries
- * WireGuard over Tailscale's DERP relays.
+ * OAuth flow:
+ *   1. No authKey → SDK emits "authurl" event with login URL
+ *   2. User opens URL in new tab → Tailscale OAuth page
+ *   3. User authorizes device → SDK status → "Running"
+ *   4. Node identity (keys) saved to localStorage for persistence
  *
- * The guest gets a 100.x.x.x address on a `tailscale0` interface
- * and can reach tailnet devices by address or MagicDNS name.
- *
- * No UDP, no helper on the host needed — every packet is relayed.
+ * With authKey: direct login, no interactive OAuth needed.
  */
+
+// ─── Types ─────────────────────────────────────────────────
+export type TailscaleState =
+  | "off"          // not enabled
+  | "loading"      // starting up
+  | "needs-login"  // waiting for OAuth (authurl received)
+  | "starting"     // authorized, connecting
+  | "running"      // connected, has 100.x address
+  | "stopped"      // shut down
+  | "error";       // failed
+
+export interface TailscaleStatus {
+  state: TailscaleState;
+  /** The 100.x.x.x address on tailnet */
+  address?: string;
+  /** Node hostname */
+  name?: string;
+  /** OAuth login URL (when state = "needs-login") */
+  authUrl?: string;
+  /** Number of online peers */
+  onlinePeers?: number;
+  /** Error message (when state = "error") */
+  error?: string;
+}
 
 export interface TailscaleConfig {
-  /** Pre-auth key from Tailscale admin console. Without it, login is interactive. */
   authKey?: string;
-  /** Saved state from a previous run (keeps the same node identity). */
-  state?: unknown;
-  /** Hostname for this node in the tailnet (default: "unkernel"). */
+  state?: unknown;       // saved node identity
   hostname?: string;
-  /** Exit node: a device's name or 100.x address. Takes all IPv4 traffic + DNS. */
   exitNode?: string | null;
-  /** Accept routes advertised by peers. */
-  acceptRoutes?: boolean;
-  /** Headscale server URL (self-hosted Tailscale control plane). */
-  controlURL?: string;
-  /** Control plane public key (required for Headscale). */
-  controlPublicKey?: string;
 }
 
-export interface TailscaleEvent {
-  type: "state" | "authurl" | "status";
-  /** For "state": the node's keys — save this to persist identity. */
-  state?: unknown;
-  /** For "authurl": URL for interactive login (no authKey). */
-  url?: string;
-  /** For "status": current Tailscale status. */
-  status?: {
-    status: string;
-    addresses?: string[];
-    exitNode?: string;
-    exitNodes?: string[];
-  };
+// ─── localStorage persistence ─────────────────────────────
+const TS_KEY = "liteos.tailscale";
+
+interface SavedTailscale {
+  /** Node identity (machine/node/disco keys + registration) */
+  nodeState?: unknown;
+  /** Auth key for non-interactive login */
+  authKey?: string;
+  /** Exit node choice */
+  exitNode?: string;
 }
 
-/**
- * Build the Tailscale network spec for unkernel's createKernel().
- *
- * This is merged into the `net` option:
- *   net: { kind: "net", backend: wispBackend(...), tailscale: {...} }
- *
- * The Tailscale client loads only when the option is used.
- */
-export function createTailscaleSpec(config: TailscaleConfig) {
+export function loadSavedTailscale(): SavedTailscale {
+  try {
+    const raw = localStorage.getItem(TS_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveTailscaleState(nodeState: unknown): void {
+  try {
+    const saved = loadSavedTailscale();
+    saved.nodeState = nodeState;
+    localStorage.setItem(TS_KEY, JSON.stringify(saved));
+  } catch {
+    // State too large — in production use OPFS
+  }
+}
+
+export function saveAuthKey(key: string): void {
+  try {
+    const saved = loadSavedTailscale();
+    saved.authKey = key;
+    localStorage.setItem(TS_KEY, JSON.stringify(saved));
+  } catch {}
+}
+
+export function clearTailscaleState(): void {
+  try {
+    localStorage.removeItem(TS_KEY);
+  } catch {}
+}
+
+// ─── Build Tailscale spec for kernel worker ───────────────
+export function createTailscaleConfig(opts?: {
+  authKey?: string;
+  hostname?: string;
+  exitNode?: string;
+}): TailscaleConfig {
+  const saved = loadSavedTailscale();
   return {
-    authKey: config.authKey,
-    state: config.state,
-    hostname: config.hostname ?? "unkernel",
-    exitNode: config.exitNode,
-    acceptRoutes: config.acceptRoutes,
-    ...(config.controlURL ? { controlURL: config.controlURL } : {}),
-    ...(config.controlPublicKey ? { controlPublicKey: config.controlPublicKey } : {}),
+    authKey: opts?.authKey ?? saved.authKey,
+    state: saved.nodeState,
+    hostname: opts?.hostname ?? "liteos",
+    exitNode: opts?.exitNode ?? saved.exitNode ?? null,
   };
 }
 
+// ─── Event handler ─────────────────────────────────────────
 /**
- * Create a Tailscale event handler that:
- * - Saves state (node identity) when received
- * - Logs auth URL for interactive login
- * - Reports status changes
+ * Process a Tailscale event from the kernel worker.
+ * Returns the updated status for the UI.
  */
-export function createTailscaleHandler(
-  callbacks: {
-    onState?: (state: unknown) => void;
-    onAuthUrl?: (url: string) => void;
-    onStatus?: (status: TailscaleEvent["status"]) => void;
-  }
-) {
-  return (e: TailscaleEvent) => {
-    switch (e.type) {
-      case "state":
-        // Save this — it's the node's identity (keys).
-        // Pass it back as `state` in the next run to keep the same node.
-        callbacks.onState?.(e.state);
-        break;
-      case "authurl":
-        // No authKey was provided — user needs to visit this URL to log in.
-        callbacks.onAuthUrl?.(e.url!);
-        break;
-      case "status":
-        // Status update: "NeedsLogin", "NeedsMachineAuth", "Starting", "Running"...
-        callbacks.onStatus?.(e.status);
-        break;
+export function handleTailscaleEvent(
+  e: { type: string; state?: any; url?: string; status?: any },
+  current: TailscaleStatus
+): TailscaleStatus {
+  switch (e.type) {
+    case "state":
+      // Node identity received — save for persistence
+      if (e.state) {
+        saveTailscaleState(e.state);
+      }
+      return current; // state event doesn't change UI status directly
+
+    case "authurl":
+      // OAuth login needed — show the URL to the user
+      return {
+        ...current,
+        state: "needs-login",
+        authUrl: e.url,
+      };
+
+    case "status": {
+      const st = e.status;
+      if (!st) return current;
+
+      // Map SDK status to our states
+      let newState: TailscaleState = current.state;
+      if (st.status === "Running" || st.status === "running") newState = "running";
+      else if (st.status === "Starting" || st.status === "starting") newState = "starting";
+      else if (st.status === "NeedsLogin" || st.status === "needs-login") newState = "needs-login";
+      else if (st.status === "Stopped" || st.status === "stopped") newState = "stopped";
+      else if (st.status === "Failed" || st.status === "failed") newState = "error";
+
+      return {
+        state: newState,
+        address: st.addresses?.[0],
+        name: st.name,
+        authUrl: st.authURL ?? current.authUrl,
+        onlinePeers: st.peers?.filter((p: any) => p.online)?.length ?? 0,
+        error: st.error,
+      };
     }
-  };
-}
 
-/**
- * Load saved Tailscale state from localStorage.
- * This persists the node's identity across browser sessions.
- */
-export function loadTailscaleState(): unknown | null {
-  try {
-    const saved = localStorage.getItem("unkernel-tailscale-state");
-    return saved ? JSON.parse(saved) : null;
-  } catch {
-    return null;
+    default:
+      return current;
   }
 }
 
-/**
- * Save Tailscale state to localStorage.
- */
-export function saveTailscaleState(state: unknown): void {
+// ─── OAuth: open login URL in new tab ─────────────────────
+export function openTailscaleLogin(url: string): void {
+  // Only open http(s) URLs
   try {
-    localStorage.setItem("unkernel-tailscale-state", JSON.stringify(state));
+    const u = new URL(url);
+    if (u.protocol === "http:" || u.protocol === "https:") {
+      window.open(u.href, "_blank", "noopener,noreferrer");
+    }
   } catch {
-    // State may be too large for localStorage; in production use OPFS or IndexedDB.
+    // Invalid URL — ignore
   }
+}
+
+// ─── Logout: clear saved state ────────────────────────────
+export function tailscaleLogout(): void {
+  clearTailscaleState();
 }

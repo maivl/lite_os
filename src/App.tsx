@@ -99,7 +99,7 @@ function TailscalePopup({ ts, onLogin, onLogout, onClose }: {
   ts: TailscaleStatus; onLogin: () => void; onLogout: () => void; onClose: () => void;
 }) {
   return (
-    <div className="kde-ts-popup" onClick={(e) => e.stopPropagation()}>
+    <div className={`kde-ts-popup${typeof window !== "undefined" && window.innerWidth <= 768 ? " kde-ts-popup-mobile" : ""}`} onClick={(e) => e.stopPropagation()}>
       <div className="kde-ts-header">
         <span>Tailscale</span>
         <button onClick={onClose}>✕</button>
@@ -144,6 +144,7 @@ export function App() {
   const [bootProgress, setBootProgress] = useState(0);
   const [bootLogs, setBootLogs] = useState<string[]>([]);
   const [maximized, setMaximized] = useState(true);
+  const [isMobile, setIsMobile] = useState(typeof window !== "undefined" && window.innerWidth <= 768);
   const [tsStatus, setTsStatus] = useState<TailscaleStatus>({ state: "off" });
   const [tsPopupOpen, setTsPopupOpen] = useState(false);
   const tsStatusRef = useRef<TailscaleStatus>({ state: "off" });
@@ -221,6 +222,13 @@ export function App() {
     return () => { clearTimeout(bootTimeout); window.removeEventListener("resize", onResize); worker.terminate(); term.dispose(); };
   }, []);
 
+  // Mobile detection on resize
+  useEffect(() => {
+    const checkMobile = () => setIsMobile(window.innerWidth <= 768);
+    window.addEventListener("resize", checkMobile);
+    return () => window.removeEventListener("resize", checkMobile);
+  }, []);
+
   const handleTsLogin = () => { if (tsStatus.authUrl) openTailscaleLogin(tsStatus.authUrl); };
   const handleTsLogout = () => {
     tailscaleLogout();
@@ -238,14 +246,14 @@ export function App() {
     <div id="app">
       <div className="kde-wallpaper" />
       <div id="desktop">
-        <div className="wm-window" data-focused="true" data-maximized={maximized}
-          style={maximized ? { top: 0, left: 0, right: 0, bottom: 0, width: "100%", height: "100%" } : { top: 40, left: 80, width: 720, height: 460 }}>
+        <div className="wm-window" data-focused="true" data-maximized={maximized || isMobile}
+          style={(maximized || isMobile) ? { top: 0, left: 0, right: 0, bottom: 0, width: "100%", height: "100%" } : { top: 40, left: 80, width: 720, height: 460 }}>
           <div className="kde-title">
             <button className="kde-wicon"><TerminalIcon /></button>
             <span className="kde-title-text">Terminal — Alpine Linux</span>
             <div className="kde-wbtns">
-              <button className="kde-wbtn" onClick={() => setMaximized(false)} title="Minimize"><MinIcon /></button>
-              <button className="kde-wbtn" onClick={() => setMaximized(!maximized)} title="Maximize"><MaxIcon /></button>
+              {!isMobile && <button className="kde-wbtn" onClick={() => setMaximized(false)} title="Minimize"><MinIcon /></button>}
+              {!isMobile && <button className="kde-wbtn" onClick={() => setMaximized(!maximized)} title="Maximize"><MaxIcon /></button>}
               <button className="kde-wbtn" data-kind="close" title="Close"><CloseIcon /></button>
             </div>
           </div>

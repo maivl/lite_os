@@ -128,3 +128,64 @@ body { font-family: var(--font-sans); background: var(--k-view); color: var(--k-
   background: none; color: var(--k-text-inactive); font-size: 12px; margin-top: 4px;
 }
 .kde-ts-logout-btn:hover { background: var(--color-hover); color: var(--k-text); }
+
+/* ---- Mobile responsive ---- */
+@media (max-width: 768px) {
+  /* Panel: thinner, less padding */
+  .kde-panel-strip { padding: 4px; }
+  .kde-panel { height: 40px; gap: 2px; padding: 0 4px; border-radius: 8px; }
+  .kde-kickoff-btn { width: 36px; height: 36px; }
+  .kde-kickoff-btn svg { width: 22px; height: 22px; }
+  .kde-task { width: 36px; height: 36px; }
+
+  /* Clock: compact, time only */
+  .kde-clock { padding: 0 6px; height: 36px; }
+  .kde-clock-time { font-size: 12px; }
+  .kde-clock-date { display: none; }
+
+  /* Tray + showdesktop: touch-friendly */
+  .kde-tray-btn, .kde-showdesktop { width: 36px; height: 36px; }
+
+  /* Window: always fullscreen on mobile */
+  .wm-window { border-radius: 0 !important; }
+  .kde-title { height: 32px; }
+  .kde-title-text { font-size: 12px; }
+  .kde-wbtn { width: 28px; height: 28px; }
+
+  /* Tailscale popup: centered, full-width */
+  .kde-ts-popup {
+    bottom: 56px; left: 8px; right: 8px; width: auto;
+    border-radius: 8px;
+  }
+
+  /* Boot screen: smaller */
+  .kde-boot-logo { font-size: 36px; margin-bottom: 16px; }
+  .kde-boot-status { font-size: 13px; margin-bottom: 12px; }
+  .kde-boot-bar { width: 160px; }
+  .kde-boot-log { font-size: 11px; bottom: 12px; left: 12px; right: 12px; }
+}
+
+@media (max-width: 480px) {
+  /* Very small phones: minimal panel */
+  .kde-panel { height: 36px; }
+  .kde-kickoff-btn { width: 32px; height: 32px; }
+  .kde-kickoff-btn svg { width: 20px; height: 20px; }
+  .kde-task, .kde-tray-btn, .kde-showdesktop { width: 32px; height: 32px; }
+  .kde-task svg, .kde-tray-btn svg, .kde-showdesktop svg { width: 16px; height: 16px; }
+  .kde-clock-time { font-size: 11px; }
+  .kde-ts-popup { bottom: 48px; }
+}
+
+/* ---- Touch targets: ≥44px on touch devices ---- */
+@media (pointer: coarse) {
+  .kde-kickoff-btn, .kde-task, .kde-tray-btn, .kde-showdesktop, .kde-clock {
+    min-width: 44px; min-height: 44px;
+  }
+  .kde-wbtn { min-width: 36px; min-height: 36px; }
+  .kde-ts-login-btn, .kde-ts-logout-btn { min-height: 44px; font-size: 14px; }
+}
+
+/* ---- Safe area insets (notch phones) ---- */
+@supports (padding: env(safe-area-inset-bottom)) {
+  .kde-panel-strip { padding-bottom: max(4px, env(safe-area-inset-bottom)); }
+}

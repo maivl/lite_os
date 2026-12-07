@@ -71,6 +71,11 @@ function BootScreen({ status, progress, logs }: { status: string; progress: numb
   );
 }
 
+// ─── Strip ANSI escape codes for pattern matching ─────────
+function stripAnsi(s: string): string {
+  return s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
+}
+
 // ─── Main App ──────────────────────────────────────────────
 type Phase = "booting" | "ready" | "error";
 
@@ -104,6 +109,21 @@ export function App() {
 
     const addLog = (line: string) => setBootLogs((prev) => [...prev, line]);
 
+    // ── Accumulated output buffer for boot detection ──
+    // kernel output arrives in chunks; "login:" may be split across messages
+    // or surrounded by ANSI escape codes. We accumulate and strip ANSI.
+    let outputBuf = "";
+    let bootDone = false;
+
+    const finishBoot = () => {
+      if (bootDone) return;
+      bootDone = true;
+      setBootProgress(100);
+      setBootStatus("Ready");
+      setPhase("ready");
+      addLog("✓ Boot complete — Alpine Linux is running");
+    };
+
     // Create kernel worker
     const worker = new Worker(new URL("./worker/kernel-worker.ts", import.meta.url), { type: "module" });
     workerRef.current = worker;
@@ -114,19 +134,32 @@ export function App() {
         case "output": {
           const text = new TextDecoder().decode(msg.data);
           term.write(text);
-          if (text.includes("Welcome to Alpine")) { setBootProgress(80); setBootStatus("Starting services..."); }
-          if (text.includes("login:")) {
-            setBootProgress(100); setBootStatus("Ready"); setPhase("ready");
-            addLog("✓ Boot complete — Alpine Linux is running");
+
+          // Accumulate and strip ANSI for reliable pattern matching
+          outputBuf += stripAnsi(text);
+          // Keep only the last 4KB to avoid unbounded growth
+          if (outputBuf.length > 4096) outputBuf = outputBuf.slice(-4096);
+
+          // Update boot progress based on accumulated output
+          if (outputBuf.includes("Welcome to Alpine")) {
+            setBootProgress(80);
+            setBootStatus("Starting services...");
+          }
+          // Detect login prompt — check accumulated buffer, not per-chunk
+          // Alpine shows "localhost login:" or similar
+          if (outputBuf.match(/login:\s*$/m) || outputBuf.includes("login:")) {
+            finishBoot();
           }
           break;
         }
         case "ready":
-          setBootProgress(60); setBootStatus("Booting Alpine Linux...");
+          setBootProgress(60);
+          setBootStatus("Booting Alpine Linux...");
           addLog("✓ Kernel ready, booting Alpine...");
           break;
         case "error":
-          setPhase("error"); setBootStatus(`Error: ${msg.message}`);
+          setPhase("error");
+          setBootStatus(`Error: ${msg.message}`);
           addLog(`✗ ${msg.message}`);
           break;
       }
@@ -151,6 +184,16 @@ export function App() {
     setBootProgress(30);
     addLog("→ Booting Alpine Linux 3.21...");
 
+    // ── Timeout fallback: show desktop after 30s even if login: not detected ──
+    // The kernel may boot successfully but output format may not match our patterns.
+    // Better to show the terminal than keep the user stuck on boot screen.
+    const bootTimeout = setTimeout(() => {
+      if (!bootDone) {
+        addLog("⚠ Boot detection timeout — showing terminal anyway");
+        finishBoot();
+      }
+    }, 30000);
+
     // Terminal input → worker
     term.onData((data) => worker.postMessage({ type: "input", data: new TextEncoder().encode(data) }));
 
@@ -158,6 +201,7 @@ export function App() {
     const onResize = () => fitAddon.fit();
     window.addEventListener("resize", onResize);
     return () => {
+      clearTimeout(bootTimeout);
       window.removeEventListener("resize", onResize);
       worker.terminate();
       term.dispose();

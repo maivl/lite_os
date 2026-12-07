@@ -211,7 +211,7 @@ export function App() {
     const tsConfig = createTailscaleConfig({ hostname: "liteos" });
     worker.postMessage({
       type: "boot",
-      config: { distro: "/alpine.erofs", wispUrl: "wss://wisp.unkernel.dev", memoryMiB: 256, tailscale: tsConfig },
+      config: { distro: "/alpine.erofs", wispUrl: "wss://wisp.unkernel.dev:6680/", memoryMiB: 256, tailscale: tsConfig },
     });
     setBootProgress(30); setTsStatus({ state: "loading" });
 

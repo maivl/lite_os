@@ -21,7 +21,7 @@ import { createKernel, encodeSnapshot, decodeSnapshot } from "unkernel";
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 
 interface BootConfig {
-  distro: string; // Alpine erofs image URL
+  distro: string; // Alpine erofs image URL (HTTP, read lazily with Range requests)
   wispUrl: string;
   tailscale?: {
     authKey?: string;
@@ -58,7 +58,8 @@ ctx.addEventListener("message", async (event: MessageEvent) => {
           };
         }
 
-        // Create kernel with Alpine distro, OPFS data disk, Wisp network
+        // Create kernel with Alpine distro URL, OPFS data disk, Wisp network
+        // distro: URL string — unkernel reads it lazily with HTTP Range requests
         vm = await createKernel({
           distro: config.distro,
           net: netSpec as any,

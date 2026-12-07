@@ -45,9 +45,9 @@ let snapshotManager: SnapshotManager | null = null;
 let cloudStore: CloudStore | null = null;
 let isRunning = false;
 
-// --- Alpine Distro URL ---
-// unkernel fetches a pre-built Alpine erofs image.
-const ALPINE_DISTRO_URL = "https://unkernel.dev/distros/alpine.erofs";
+// --- Alpine Distro ---
+// unkernel fetchDistro("alpine") handles fetching the erofs image.
+const ALPINE_DISTRO = "https://github.com/pithings/unkernel/releases/download/v0.3.0-261202-b033dc7/alpine.erofs";
 
 /**
  * Boot the Linux system.
@@ -148,7 +148,7 @@ async function boot(): Promise<void> {
   worker.postMessage({
     type: "boot",
     config: {
-      distro: ALPINE_DISTRO_URL,
+      distro: ALPINE_DISTRO,
       wispUrl,
       tailscale: tailscaleConfig,
       memoryMiB: 256,

@@ -47,7 +47,7 @@ let isRunning = false;
 
 // --- Alpine Distro ---
 // unkernel fetchDistro("alpine") handles fetching the erofs image.
-const ALPINE_DISTRO = "https://github.com/pithings/unkernel/releases/download/v0.3.0-261202-b033dc7/alpine.erofs";
+const ALPINE_DISTRO = "/alpine.erofs";
 
 /**
  * Boot the Linux system.

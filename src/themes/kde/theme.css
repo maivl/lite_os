@@ -35,11 +35,22 @@
   --color-hover: #2a2e32; --color-line: #34373b;
 }
 :root[data-desktop="kde"][data-theme="light"] {
-  --k-window: #eff0f1; --k-window-alt: #e3e5e7; --k-view: #ffffff; --k-view-alt: #f7f7f7;
-  --k-button: #e3e5e7; --k-header: #e3e5e7; --k-header-inactive: #eff0f1;
-  --k-text: #1d1f22; --k-text-inactive: #6d747c; --k-frame: #b8bcc0;
-  --k-outline: #9ca0a4; --k-outline-inactive: #b8bcc0;
-  --k-surface: color-mix(in srgb, var(--k-window) 92%, transparent);
+  --k-window: #ffffff; --k-window-alt: #f0f1f2; --k-view: #fcfcfc; --k-view-alt: #f7f7f7;
+  --k-button: #e3e5e7; --k-header: #e8eaec; --k-header-inactive: #eff0f1;
+  --k-text: #1d1f22; --k-text-inactive: #6d747c; --k-highlight: #1d99f3; --k-highlight-text: #ffffff;
+  --k-link: #1d99f3; --k-negative: #da4453; --k-neutral: #f67400; --k-positive: #27ae60;
+  --k-frame: #b8bcc0; --k-outline: #9ca0a4; --k-outline-inactive: #b8bcc0;
+  --k-surface: color-mix(in srgb, var(--k-window) 88%, transparent);
+  --k-surface-blur: blur(20px) saturate(1.2);
+  --k-surface-shadow: 0 0 0 1px rgb(0 0 0 / 8%), 0 4px 16px rgb(0 0 0 / 12%);
+  --k-close-hover: #ff98a2;
+  --font-sans: "Noto Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --wm-title: 28px; --wm-btn: 20px; --dock-h: 54px;
+  --wm-shadow: 0 8px 32px rgb(0 0 0 / 12%), 0 4px 16px rgb(0 0 0 / 6%);
+  --wm-shadow-focus: 0 8px 32px rgb(0 0 0 / 18%), 0 4px 16px rgb(0 0 0 / 8%);
+  --wm-title-bg: var(--k-header-inactive); --wm-title-bg-focus: var(--k-header);
+  --wm-title-line: color-mix(in srgb, var(--k-frame) 40%, transparent);
+  --wm-border: var(--k-outline-inactive); --wm-border-focus: var(--k-outline);
   --color-hover: #e8eaec; --color-line: #d4d6d8;
 }
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -48,6 +59,8 @@ body { font-family: var(--font-sans); background: var(--k-view); color: var(--k-
 #app { position: fixed; inset: 0; display: flex; flex-direction: column; height: 100dvh; }
 .kde-wallpaper { position: absolute; inset: 0; z-index: 0; background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%); }
 .kde-wallpaper::after { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse at 30% 40%, rgb(61 174 233 / 8%) 0%, transparent 50%), radial-gradient(ellipse at 70% 60%, rgb(29 153 243 / 6%) 0%, transparent 50%); }
+:root[data-theme="light"] .kde-wallpaper { background: linear-gradient(135deg, #e8ecf0 0%, #d4e4f0 50%, #b8d4e8 100%); }
+:root[data-theme="light"] .kde-wallpaper::after { background: radial-gradient(ellipse at 30% 40%, rgb(29 153 243 / 10%) 0%, transparent 50%), radial-gradient(ellipse at 70% 60%, rgb(61 174 233 / 8%) 0%, transparent 50%); }
 #desktop { position: relative; flex: 1; min-height: 0; z-index: 1; }
 
 /* ---- Window ---- */

@@ -89,7 +89,7 @@ function BootScreen({ status, progress, logs }: { status: string; progress: numb
       <div className="kde-boot-logo">🐧</div>
       <div className="kde-boot-status">{status}</div>
       <div className="kde-boot-bar"><div className="kde-boot-bar-fill" style={{ width: `${progress}%` }} /></div>
-      <div className="kde-boot-log">{logs.slice(-12).map((l, i) => <div key={i}>{l}</div>)}</div>
+      <div className="kde-boot-log">{logs.slice(-4).map((l, i) => <div key={i}>{l}</div>)}</div>
     </div>
   );
 }
@@ -169,7 +169,7 @@ export function App() {
       if (bootDone) return;
       bootDone = true;
       setBootProgress(100); setBootStatus("Ready"); setPhase("ready");
-      addLog("✓ Boot complete — Alpine Linux is running");
+      addLog("Ready.");
     };
 
     const worker = new Worker(new URL("./worker/kernel-worker.ts", import.meta.url), { type: "module" });
@@ -189,28 +189,23 @@ export function App() {
         }
         case "ready":
           setBootProgress(60); setBootStatus("Booting Alpine Linux...");
-          addLog("✓ Kernel ready, booting Alpine...");
+          addLog("Booting Alpine Linux...");
           break;
         case "error":
           setPhase("error"); setBootStatus(`Error: ${msg.message}`);
-          addLog(`✗ ${msg.message}`);
+          addLog(`Error: ${msg.message}`);
           break;
         case "tailscale": {
           const ns = handleTailscaleEvent(msg.event, tsStatusRef.current);
           tsStatusRef.current = ns;
           setTsStatus(ns);
-          if (msg.event.type === "authurl") addLog("→ Tailscale: OAuth login needed — click Tailscale icon");
-          else if (msg.event.type === "status" && msg.event.status?.status === "Running") addLog("✓ Tailscale: connected");
-          else if (msg.event.type === "state") addLog("→ Tailscale: node identity saved");
+          if (msg.event.type === "status" && msg.event.status?.status === "Running") addLog("Tailscale connected.");
           break;
         }
       }
     });
 
-    setBootStatus("Loading unkernel..."); setBootProgress(10);
-    addLog("→ Loading unkernel WASM kernel...");
-    addLog("→ Creating virtual disk (OPFS)...");
-    addLog("→ Configuring Wisp network + Tailscale...");
+    setBootStatus("Loading kernel..."); setBootProgress(10);
 
     const tsConfig = createTailscaleConfig({ hostname: "liteos" });
     worker.postMessage({
@@ -218,9 +213,8 @@ export function App() {
       config: { distro: "/alpine.erofs", wispUrl: "wss://wisp.unkernel.dev", memoryMiB: 256, tailscale: tsConfig },
     });
     setBootProgress(30); setTsStatus({ state: "loading" });
-    addLog("→ Booting Alpine Linux 3.21...");
 
-    const bootTimeout = setTimeout(() => { if (!bootDone) { addLog("⚠ Timeout — showing terminal"); finishBoot(); } }, 30000);
+    const bootTimeout = setTimeout(() => { if (!bootDone) { addLog("Ready (timeout)."); finishBoot(); } }, 30000);
     term.onData((data) => worker.postMessage({ type: "input", data: new TextEncoder().encode(data) }));
     const onResize = () => fitAddon.fit();
     window.addEventListener("resize", onResize);

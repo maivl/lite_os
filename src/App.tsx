@@ -85,10 +85,10 @@ function Clock() {
 // ─── Boot overlay ──────────────────────────────────────────
 function BootScreen({ status, progress, logs }: { status: string; progress: number; logs: string[] }) {
   return (
-    <div className="kde-boot">
-      <div className="kde-boot-logo">🐧</div>
+    <div className="kde-boot animate-fade-in">
+      <div className="kde-boot-logo animate-pulse-slow">🐧</div>
       <div className="kde-boot-status">{status}</div>
-      <div className="kde-boot-bar"><div className="kde-boot-bar-fill" style={{ width: `${progress}%` }} /></div>
+      <div className="kde-boot-bar"><div className="kde-boot-bar-fill animate-shimmer" style={{ width: `${progress}%` }} /></div>
       <div className="kde-boot-log">{logs.slice(-4).map((l, i) => <div key={i}>{l}</div>)}</div>
     </div>
   );
@@ -99,7 +99,7 @@ function TailscalePopup({ ts, onLogin, onLogout, onClose }: {
   ts: TailscaleStatus; onLogin: () => void; onLogout: () => void; onClose: () => void;
 }) {
   return (
-    <div className={`kde-ts-popup${typeof window !== "undefined" && window.innerWidth <= 768 ? " kde-ts-popup-mobile" : ""}`} onClick={(e) => e.stopPropagation()}>
+    <div className={`kde-ts-popup animate-slide-up${typeof window !== "undefined" && window.innerWidth <= 768 ? " kde-ts-popup-mobile" : ""}`} onClick={(e) => e.stopPropagation()}>
       <div className="kde-ts-header">
         <span>Tailscale</span>
         <button onClick={onClose}>✕</button>
@@ -110,7 +110,7 @@ function TailscalePopup({ ts, onLogin, onLogout, onClose }: {
         {ts.state === "needs-login" && (
           <>
             <p>Log in to add this device to your tailnet.</p>
-            <button className="kde-ts-login-btn" onClick={onLogin}>🔑 Log in with Tailscale</button>
+            <button className="kde-ts-login-btn transition-transform duration-150 hover:scale-105 active:scale-95" onClick={onLogin}>🔑 Log in with Tailscale</button>
             <p className="kde-ts-hint">Opens OAuth in a new tab.</p>
           </>
         )}
@@ -120,7 +120,7 @@ function TailscalePopup({ ts, onLogin, onLogout, onClose }: {
             <p className="kde-ts-ok">✓ Connected{ts.name ? ` as ${ts.name}` : ""}</p>
             {ts.address && <p className="kde-ts-addr">{ts.address}</p>}
             {ts.onlinePeers && ts.onlinePeers > 0 && <p>{ts.onlinePeers} peer(s) online</p>}
-            <button className="kde-ts-logout-btn" onClick={onLogout}>Log out</button>
+            <button className="kde-ts-logout-btn transition-colors duration-150" onClick={onLogout}>Log out</button>
           </>
         )}
         {ts.state === "error" && <p className="kde-ts-err">✗ {ts.error || "Error"}</p>}
@@ -246,7 +246,7 @@ export function App() {
     <div id="app">
       <div className="kde-wallpaper" />
       <div id="desktop">
-        <div className="wm-window" data-focused="true" data-maximized={maximized || isMobile}
+        <div className="wm-window transition-all duration-200 ease-out" data-focused="true" data-maximized={maximized || isMobile}
           style={(maximized || isMobile) ? { top: 0, left: 0, right: 0, bottom: 0, width: "100%", height: "100%" } : { top: 40, left: 80, width: 720, height: 460 }}>
           <div className="kde-title">
             <button className="kde-wicon"><TerminalIcon /></button>
@@ -262,12 +262,12 @@ export function App() {
       </div>
 
       <div className="kde-panel-strip" data-floating="true">
-        <div className="kde-panel">
-          <button className="kde-kickoff-btn" title="Applications"><KickoffIcon /></button>
+        <div className="kde-panel transition-all duration-300">
+          <button className="kde-kickoff-btn transition-transform duration-150 hover:scale-110" title="Applications"><KickoffIcon /></button>
           <div className="kde-tasks">
-            <button className="kde-task" data-state={phase === "ready" ? "focus" : "normal"} title="Terminal"><TerminalIcon /></button>
+            <button className="kde-task transition-colors duration-150" data-state={phase === "ready" ? "focus" : "normal"} title="Terminal"><TerminalIcon /></button>
           </div>
-          <button className="kde-tray-btn" title={tsTooltip} onClick={() => setTsPopupOpen(!tsPopupOpen)}>
+          <button className="kde-tray-btn transition-colors duration-150" title={tsTooltip} onClick={() => setTsPopupOpen(!tsPopupOpen)}>
             <TailscaleIcon state={tsStatus.state} />
             {tsStatus.state === "needs-login" && <span className="kde-ts-badge" />}
           </button>

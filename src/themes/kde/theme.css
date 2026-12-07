@@ -1,0 +1,100 @@
+/* KDE Plasma 6 Breeze Dark theme for lite_os */
+:root[data-desktop="kde"] {
+  --k-window: #202326; --k-window-alt: #292c30; --k-view: #141618; --k-view-alt: #1d1f22;
+  --k-button: #292c30; --k-header: #292c30; --k-header-inactive: #202326;
+  --k-text: #fcfcfc; --k-text-inactive: #a1a9b1; --k-highlight: #3daee9; --k-highlight-text: #fcfcfc;
+  --k-link: #1d99f3; --k-negative: #da4453; --k-neutral: #f67400; --k-positive: #27ae60;
+  --k-frame: #4c4e51; --k-outline: #535659; --k-outline-inactive: #4c4e51;
+  --k-surface: color-mix(in srgb, var(--k-window) 88%, transparent);
+  --k-surface-blur: blur(20px) saturate(1.4);
+  --k-surface-shadow: 0 0 0 1px rgb(255 255 255 / 9%), 0 4px 16px rgb(0 0 0 / 42%);
+  --k-close-hover: #ff98a2;
+  --font-sans: "Noto Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --wm-title: 28px; --wm-btn: 20px; --dock-h: 54px;
+  --wm-shadow: 0 12px 48px rgb(0 0 0 / 30%), 0 6px 24px rgb(0 0 0 / 10%);
+  --wm-shadow-focus: 0 12px 48px rgb(0 0 0 / 60%), 0 6px 24px rgb(0 0 0 / 20%);
+  --wm-title-bg: var(--k-header-inactive); --wm-title-bg-focus: var(--k-header);
+  --wm-title-line: color-mix(in srgb, var(--k-frame) 60%, transparent);
+  --wm-border: var(--k-outline-inactive); --wm-border-focus: var(--k-outline);
+  --color-hover: #2a2e32; --color-line: #34373b;
+}
+:root[data-desktop="kde"][data-theme="light"] {
+  --k-window: #eff0f1; --k-window-alt: #e3e5e7; --k-view: #ffffff; --k-view-alt: #f7f7f7;
+  --k-button: #e3e5e7; --k-header: #e3e5e7; --k-header-inactive: #eff0f1;
+  --k-text: #1d1f22; --k-text-inactive: #6d747c; --k-frame: #b8bcc0;
+  --k-outline: #9ca0a4; --k-outline-inactive: #b8bcc0;
+  --k-surface: color-mix(in srgb, var(--k-window) 92%, transparent);
+  --color-hover: #e8eaec; --color-line: #d4d6d8;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body, #root { height: 100%; overflow: hidden; }
+body { font-family: var(--font-sans); background: var(--k-view); color: var(--k-text); -webkit-font-smoothing: antialiased; }
+#app { position: fixed; inset: 0; display: flex; flex-direction: column; height: 100dvh; }
+.kde-wallpaper { position: absolute; inset: 0; z-index: 0; background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%); }
+.kde-wallpaper::after { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse at 30% 40%, rgb(61 174 233 / 8%) 0%, transparent 50%), radial-gradient(ellipse at 70% 60%, rgb(29 153 243 / 6%) 0%, transparent 50%); }
+#desktop { position: relative; flex: 1; min-height: 0; z-index: 1; }
+
+/* ---- Window ---- */
+.wm-window {
+  position: absolute; display: flex; flex-direction: column;
+  background: var(--k-window); border-radius: 8px;
+  box-shadow: var(--wm-shadow); border: 1px solid var(--wm-border);
+  overflow: hidden;
+}
+.wm-body { flex: 1; min-height: 0; overflow: hidden; background: var(--k-view); position: relative; }
+
+/* ---- Breeze title bar ---- */
+.kde-title {
+  display: flex; align-items: center; gap: 4px;
+  height: 28px; padding: 0 4px 0 6px;
+  background: var(--wm-title-bg); border-bottom: 1px solid var(--wm-title-line);
+  user-select: none; flex-shrink: 0;
+}
+.kde-title-text { flex: 1; text-align: center; font-size: 13px; color: var(--k-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kde-wbtns { display: flex; gap: 2px; }
+.kde-wbtn { display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: none; background: none; cursor: pointer; border-radius: 4px; }
+.kde-wbtn:hover { background: var(--color-hover); }
+.kde-wbtn[data-kind="close"]:hover { background: var(--k-negative); }
+.kde-wbtn svg { fill: none; stroke: var(--k-text); stroke-width: 1.5; stroke-linecap: round; }
+
+/* ---- KDE Panel ---- */
+.kde-panel-strip { position: relative; z-index: 100; flex-shrink: 0; padding: 8px; display: flex; justify-content: center; }
+.kde-panel {
+  display: flex; align-items: center; gap: 4px;
+  height: 46px; width: 100%; padding: 0 8px;
+  background: var(--k-surface); backdrop-filter: var(--k-surface-blur);
+  box-shadow: var(--k-surface-shadow); border-radius: 10px;
+}
+
+/* ---- Kickoff button ---- */
+.kde-kickoff-btn { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; border: none; border-radius: 6px; background: none; cursor: pointer; color: var(--k-text); }
+.kde-kickoff-btn:hover { background: var(--color-hover); }
+
+/* ---- Task Manager ---- */
+.kde-tasks { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; }
+.kde-task { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; border: none; border-radius: 6px; background: none; cursor: pointer; position: relative; flex-shrink: 0; }
+.kde-task:hover { background: var(--color-hover); }
+.kde-task[data-state="focus"] { background: color-mix(in srgb, var(--k-highlight) 15%, transparent); }
+.kde-task[data-state="focus"]::before { content: ""; position: absolute; top: 0; left: 8px; right: 8px; height: 2px; background: var(--k-highlight); border-radius: 1px; }
+
+/* ---- Clock ---- */
+.kde-clock { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 12px; height: 40px; border: none; border-radius: 6px; background: none; cursor: pointer; color: var(--k-text); line-height: 1.2; }
+.kde-clock:hover { background: var(--color-hover); }
+.kde-clock-time { font-size: 13px; font-weight: 500; }
+.kde-clock-date { font-size: 11px; color: var(--k-text-inactive); }
+
+/* ---- Show Desktop ---- */
+.kde-showdesktop { display: flex; align-items: center; justify-content: center; width: 32px; height: 40px; border: none; border-radius: 6px; background: none; cursor: pointer; color: var(--k-text); }
+.kde-showdesktop:hover { background: var(--color-hover); }
+
+/* ---- Boot overlay ---- */
+.kde-boot { position: fixed; inset: 0; z-index: 999; display: flex; flex-direction: column; align-items: center; justify-content: center; background: var(--k-view); color: var(--k-text); font-family: var(--font-sans); }
+.kde-boot-logo { font-size: 48px; margin-bottom: 24px; }
+.kde-boot-status { font-size: 14px; color: var(--k-text-inactive); margin-bottom: 16px; }
+.kde-boot-bar { width: 200px; height: 4px; background: var(--k-window-alt); border-radius: 2px; overflow: hidden; }
+.kde-boot-bar-fill { height: 100%; background: var(--k-highlight); border-radius: 2px; transition: width 0.3s ease; }
+.kde-boot-log { position: fixed; bottom: 20px; left: 20px; right: 20px; max-height: 200px; overflow: auto; font-family: monospace; font-size: 12px; color: var(--k-text-inactive); opacity: 0.6; }
+
+/* ---- Terminal ---- */
+.kde-terminal { width: 100%; height: 100%; padding: 4px; }
+.kde-terminal .xterm { height: 100%; }

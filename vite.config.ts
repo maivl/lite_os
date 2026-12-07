@@ -1,26 +1,26 @@
 import { defineConfig } from "vite";
-import type { UserConfig } from "vite";
+import react from "@vitejs/plugin-react";
 
 export default defineConfig({
+  plugins: [react()],
   server: {
-    port: 8080,
-    host: true,
-    // unkernel.wasm needs proper MIME type and COEP/COOP headers for SharedArrayBuffer
     headers: {
-      "Cross-Origin-Embedder-Policy": "require-corp",
       "Cross-Origin-Opener-Policy": "same-origin",
+      "Cross-Origin-Embedder-Policy": "require-corp",
+      "Cross-Origin-Resource-Policy": "same-origin",
     },
   },
-  optimizeDeps: {
-    // unkernel ships pre-built WASM, don't try to transform it
-    exclude: ["unkernel"],
-  },
-  build: {
-    target: "esnext",
-    // Keep WASM assets intact
-    assetsInclude: ["**/*.wasm"],
+  preview: {
+    headers: {
+      "Cross-Origin-Opener-Policy": "same-origin",
+      "Cross-Origin-Embedder-Policy": "require-corp",
+      "Cross-Origin-Resource-Policy": "same-origin",
+    },
   },
   worker: {
     format: "es",
   },
-} satisfies UserConfig);
+  optimizeDeps: {
+    exclude: ["unkernel"],
+  },
+});

@@ -1,0 +1,21 @@
+{
+  "name": "lite_os",
+  "version": "1.0.0",
+  "description": "Lightweight browser Linux based on unkernel — Alpine only, Wisp backend, Tailscale, cloud incremental backup",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview --port 8080 --host"
+  },
+  "dependencies": {
+    "unkernel": "0.3.0-261202-b033dc7",
+    "@xterm/xterm": "^5.5.0",
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/addon-web-links": "^0.11.0"
+  },
+  "devDependencies": {
+    "vite": "^5.4.0",
+    "typescript": "^5.6.0"
+  }
+}

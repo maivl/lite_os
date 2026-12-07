@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>lite_os — Alpine via unkernel</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #0a0a0f;
+      color: #e0e0e8;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      height: 100vh;
+      overflow: hidden;
+    }
+    /* Sidebar */
+    #sidebar {
+      width: 320px;
+      min-width: 320px;
+      background: #12121a;
+      border-right: 1px solid #2a2a3a;
+      padding: 20px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    #sidebar h1 {
+      font-size: 18px;
+      font-weight: 600;
+      color: #89b4fa;
+      margin-bottom: 4px;
+    }
+    #sidebar .subtitle {
+      font-size: 12px;
+      color: #6c6c80;
+      margin-bottom: 8px;
+    }
+    .config-group {
+      background: #1a1a26;
+      border-radius: 8px;
+      padding: 12px;
+    }
+    .config-group h3 {
+      font-size: 13px;
+      color: #a6e3a1;
+      margin-bottom: 8px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .config-group label {
+      display: block;
+      font-size: 11px;
+      color: #6c6c80;
+      margin-bottom: 4px;
+      margin-top: 8px;
+    }
+    .config-group input {
+      width: 100%;
+      padding: 6px 8px;
+      background: #0a0a0f;
+      border: 1px solid #2a2a3a;
+      border-radius: 4px;
+      color: #e0e0e8;
+      font-size: 12px;
+      font-family: monospace;
+    }
+    .config-group input:focus {
+      outline: none;
+      border-color: #89b4fa;
+    }
+    button {
+      padding: 8px 16px;
+      border: none;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    button:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+    #boot-btn {
+      background: #89b4fa;
+      color: #0a0a0f;
+    }
+    #boot-btn:hover:not(:disabled) {
+      background: #b4d0fa;
+    }
+    #snapshot-btn, #backup-btn {
+      background: #a6e3a1;
+      color: #0a0a0f;
+    }
+    #restore-btn {
+      background: #f9e2af;
+      color: #0a0a0f;
+    }
+    .btn-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .btn-row button {
+      flex: 1;
+      min-width: 80px;
+    }
+    #status {
+      font-size: 12px;
+      color: #6c6c80;
+      padding: 8px 12px;
+      background: #1a1a26;
+      border-radius: 6px;
+    }
+    #ts-status {
+      font-size: 11px;
+      color: #f5c2e7;
+      padding: 6px 12px;
+      background: #1a1a26;
+      border-radius: 6px;
+      min-height: 28px;
+    }
+    /* Main area */
+    #main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+    }
+    #terminal {
+      flex: 1;
+      padding: 12px;
+      overflow: hidden;
+    }
+    .footer {
+      padding: 8px 16px;
+      background: #12121a;
+      border-top: 1px solid #2a2a3a;
+      font-size: 11px;
+      color: #4c4c60;
+      text-align: center;
+    }
+    /* Scrollbar */
+    #sidebar::-webkit-scrollbar { width: 6px; }
+    #sidebar::-webkit-scrollbar-track { background: #12121a; }
+    #sidebar::-webkit-scrollbar-thumb { background: #2a2a3a; border-radius: 3px; }
+  </style>
+</head>
+<body>
+  <div id="sidebar">
+    <h1>lite_os</h1>
+    <div class="subtitle">Alpine Linux via unkernel — WASM in your browser</div>
+
+    <div class="config-group">
+      <h3>Network (Wisp)</h3>
+      <label>Wisp Server URL</label>
+      <input id="wisp-url" type="text" placeholder="wss://wisp.example/" />
+    </div>
+
+    <div class="config-group">
+      <h3>Tailscale VPN</h3>
+      <label>Auth Key (optional)</label>
+      <input id="ts-authkey" type="password" placeholder="tskey-auth-..." />
+      <label>Hostname</label>
+      <input id="ts-hostname" type="text" placeholder="unkernel" value="unkernel" />
+      <label>Exit Node (optional)</label>
+      <input id="ts-exitnode" type="text" placeholder="my-server" />
+    </div>
+
+    <div class="config-group">
+      <h3>Cloud Backup</h3>
+      <label>Cloud Store Endpoint</label>
+      <input id="cloud-endpoint" type="text" placeholder="https://backup.example.com/api" />
+    </div>
+
+    <div class="btn-row">
+      <button id="boot-btn">Boot</button>
+    </div>
+    <div class="btn-row">
+      <button id="snapshot-btn" disabled>Snapshot</button>
+      <button id="restore-btn" disabled>Restore</button>
+    </div>
+    <div class="btn-row">
+      <button id="backup-btn" disabled>Cloud Backup</button>
+    </div>
+
+    <div id="status">Initializing...</div>
+    <div id="ts-status">Tailscale: not configured</div>
+  </div>
+
+  <div id="main">
+    <div id="terminal"></div>
+    <div class="footer">
+      lite_os — powered by unkernel (WASM Linux kernel) + Wisp networking + Tailscale VPN + OPFS/Cloud backup
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

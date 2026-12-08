@@ -33,7 +33,8 @@ const ctx = self as unknown as DedicatedWorkerGlobalScope;
 
 interface BootConfig {
   distro: string; // Alpine erofs image URL (HTTP, read lazily with Range requests)
-  wispUrl: string;
+  /** Wisp server(s): a string or a list; the SDK takes the first handshake that wins. */
+  wispUrl: string | string[];
   tailscale?: {
     authKey?: string;
     state?: unknown;
@@ -83,9 +84,10 @@ ctx.addEventListener("message", async (event: MessageEvent) => {
         const config: BootConfig = msg.config;
 
         // Build network spec with Wisp backend
+        const servers = Array.isArray(config.wispUrl) ? config.wispUrl : [config.wispUrl];
         const netSpec: Record<string, unknown> = {
           kind: "net",
-          backend: { kind: "wisp", servers: config.wispUrl },
+          backend: { kind: "wisp", servers },
         };
 
         // Add Tailscale if configured
@@ -129,11 +131,12 @@ ctx.addEventListener("message", async (event: MessageEvent) => {
             ctx.postMessage({ type: "tailscale", event: e });
           },
 
-          // SDK logs (Tailscale's control/DERP errors live here): the page only
-          // sees a bare "error" state otherwise. Lines that matter to a person
-          // are prefixed [tailscale]; the rest is diagnostic noise.
+          // SDK logs: Tailscale's control/DERP errors and the network's own
+          // ("wisp server ... unavailable") live here. Without them the page
+          // only sees a bare, silent failure when the network is down.
           log: (msg: string) => {
             if (/\[tailscale\]|tailscale|derp|control/i.test(msg)) ctx.postMessage({ type: "tailscale-log", message: msg });
+            else if (/\[net\]|wisp/i.test(msg)) ctx.postMessage({ type: "net-log", message: msg });
           },
         });
 

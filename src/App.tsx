@@ -9,6 +9,7 @@ import {
   tailscaleLogout,
   type TailscaleStatus,
 } from "./tailscale";
+import { wispServers, hasOwnWispServer, WISP_CHOICES, loadWispChoice, saveWispChoice, selectedWispUrl, wispUrlOf } from "./network";
 
 // One icon set: 24-grid, 1.5 stroke, currentColor. No fills, no emoji.
 const icon = "h-5 w-5";
@@ -145,6 +146,81 @@ function BootScreen({ status, progress, logs }: { status: string; progress: numb
   );
 }
 
+// ─── Wisp server picker ───────────────────────────────────
+/**
+ * Which Wisp server carries the guest's internet. The two public ones both
+ * work from any origin; the choice is saved and applied by the next boot
+ * (a running machine keeps the backend it started with).
+ */
+function WispPicker({ selected, booted, onSelect, onRestart }: {
+  /** The saved choice (an id or a custom URL). */
+  selected: string;
+  /** The URL this machine actually booted with. */
+  booted: string;
+  onSelect: (idOrUrl: string) => void;
+  onRestart: () => void;
+}) {
+  const currentUrl = wispUrlOf(selected);
+  const isKnown = WISP_CHOICES.some((c) => c.url === currentUrl);
+  // Known by the backend only after a reboot: a running machine keeps the
+  // server it connected with.
+  const pending = currentUrl !== booted;
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between">
+        <span className="text-[12px] font-medium text-ink">Wisp server</span>
+        <span className="font-mono text-[10px] text-subtle">guest network</span>
+      </div>
+
+      <div className="flex flex-col gap-1" role="radiogroup" aria-label="Wisp server">
+        {WISP_CHOICES.map((c) => {
+          const active = c.url === currentUrl;
+          return (
+            <button
+              key={c.id}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              onClick={() => onSelect(c.id)}
+              className={`u-focus flex items-start gap-2.5 rounded-control border px-2.5 py-2 text-left transition-colors duration-120 ${
+                active ? "border-accent/40 bg-accent-soft" : "border-line hover:border-line-strong hover:bg-raised"
+              }`}
+            >
+              <span className={`mt-[3px] flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border ${active ? "border-accent" : "border-line-strong"}`}>
+                {active && <span className="h-1.5 w-1.5 rounded-full bg-accent" />}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[12px] text-ink">{c.label}</span>
+                <span className="block text-[11px] leading-snug text-subtle">{c.note}</span>
+              </span>
+            </button>
+          );
+        })}
+        {!isKnown && (
+          <div className="rounded-control border border-line px-2.5 py-2">
+            <span className="block text-[12px] text-ink">Custom server</span>
+            <span className="block truncate font-mono text-[10px] text-subtle">{currentUrl}</span>
+          </div>
+        )}
+      </div>
+
+      {pending && (
+        <div className="flex items-center justify-between gap-2 rounded-control bg-raised px-2.5 py-1.5">
+          <span className="text-[11px] leading-snug text-muted">Applies on the next boot.</span>
+          <button
+            type="button"
+            onClick={onRestart}
+            className="u-focus shrink-0 rounded-chip bg-accent px-2 py-1 text-[11px] font-medium text-accent-ink transition-[filter] duration-120 hover:brightness-105"
+          >
+            Restart
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ─── Tailscale popup ──────────────────────────────────────
 const toneOf = (s: TailscaleStatus["state"]) =>
   s === "running" ? "var(--k-positive)" : s === "needs-login" || s === "needs-approval" ? "var(--k-warning)" : s === "error" ? "var(--k-negative)" : s === "starting" ? "var(--k-accent)" : "var(--k-text-subtle)";
@@ -160,21 +236,30 @@ const labelOf: Record<TailscaleStatus["state"], string> = {
   error: "Error",
 };
 
-function TailscalePopup({ ts, onLogin, onLogout, onClose }: { ts: TailscaleStatus; onLogin: () => void; onLogout: () => void; onClose: () => void; }) {
+function TailscalePopup({ ts, onLogin, onLogout, onClose, wisp, bootedWisp, onSelectWisp, onRestart }: {
+  ts: TailscaleStatus;
+  onLogin: () => void;
+  onLogout: () => void;
+  onClose: () => void;
+  wisp: string;
+  bootedWisp: string;
+  onSelectWisp: (idOrUrl: string) => void;
+  onRestart: () => void;
+}) {
   const [opened, setOpened] = useState(false);
   useEffect(() => setOpened(false), [ts.state]);
 
   return (
     <div
       role="dialog"
-      aria-label="Tailscale"
-      className="animate-popover-in fixed bottom-[calc(var(--k-dock-h)+24px)] right-4 z-[200] w-[304px] overflow-hidden rounded-panel border border-line bg-surface shadow-popup sm:right-6"
+      aria-label="Network"
+      className="animate-popover-in fixed bottom-[calc(var(--k-dock-h)+24px)] right-4 z-[200] w-[320px] overflow-hidden rounded-panel border border-line bg-surface shadow-popup sm:right-6"
       onClick={(e) => e.stopPropagation()}
     >
       <div className="flex items-center justify-between border-b border-line px-4 py-3">
         <div className="flex items-center gap-2">
           <span className="h-1.5 w-1.5 rounded-full" style={{ background: toneOf(ts.state) }} />
-          <span className="text-[13px] font-medium text-ink">Tailscale</span>
+          <span className="text-[13px] font-medium text-ink">Network</span>
         </div>
         <div className="flex items-center gap-2">
           <span className="rounded-chip bg-raised px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wide text-muted">{labelOf[ts.state]}</span>
@@ -182,14 +267,22 @@ function TailscalePopup({ ts, onLogin, onLogout, onClose }: { ts: TailscaleStatu
             type="button"
             onClick={onClose}
             className="u-focus flex h-6 w-6 items-center justify-center rounded-control text-muted transition-colors duration-120 hover:bg-raised hover:text-ink"
-            aria-label="Close Tailscale panel"
+            aria-label="Close network panel"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" className="h-3.5 w-3.5"><path d="M7 7l10 10M17 7L7 17" /></svg>
           </button>
         </div>
       </div>
 
-      <div className="flex flex-col gap-3 p-4">
+      <div className="border-b border-line p-3">
+        <WispPicker selected={wisp} booted={bootedWisp} onSelect={onSelectWisp} onRestart={onRestart} />
+      </div>
+
+      <div className="flex items-center justify-between border-b border-line px-4 pb-2 pt-3">
+        <span className="text-[12px] font-medium text-ink">Tailscale</span>
+      </div>
+
+      <div className="flex flex-col gap-3 p-4 pt-3">
         {ts.state === "off" && <p className="text-[13px] leading-relaxed text-muted">Tailscale is not enabled.</p>}
         {ts.state === "loading" && <p className="text-[13px] leading-relaxed text-muted">Starting the node.</p>}
 
@@ -320,6 +413,12 @@ export function App() {
   const [theme, setTheme] = useState<Theme>(resolveTheme);
   const [tabs, setTabs] = useState<Tab[]>([{ id: CONSOLE_ID, kind: "console", title: "Console", pending: false }]);
   const [activeId, setActiveId] = useState<string>(CONSOLE_ID);
+  /** The guest has no network: the Wisp backend said so. */
+  const [netDown, setNetDown] = useState<string | null>(null);
+  /** The saved Wisp choice (an id from WISP_CHOICES, or a custom URL). */
+  const [wispChoice, setWispChoice] = useState<string>(() => loadWispChoice() ?? WISP_CHOICES[0].id);
+  /** The Wisp URL this machine booted with: the pick applies on the next boot. */
+  const [bootedWisp, setBootedWisp] = useState<string>(() => selectedWispUrl());
 
   const dragRef = useRef<{ active: boolean; ox: number; oy: number }>({ active: false, ox: 0, oy: 0 });
   const tsStatusRef = useRef<TailscaleStatus>({ state: "off" });
@@ -460,6 +559,28 @@ export function App() {
           setTsStatus((s) => (s.state === "error" ? s : { ...s, error: s.error ?? m }));
           break;
         }
+        case "net-log": {
+          // The only place a dead Wisp server says so. Two lines matter:
+          //   "wisp server <url> unavailable; guest network offline" — the cause
+          //   "tcp connect ...: wisp server unavailable" — the guest's symptom
+          // Keep the cause; a symptom only stands in until the cause arrives.
+          const m = String(msg.message).replace(/^\[net\]\s*/, "");
+          addLog(`Network: ${m}`);
+          const cause = /wisp servers? .*unavailable/i.test(m);
+          const symptom = /wisp server unavailable/i.test(m);
+          if (!cause && !symptom) break;
+          setNetDown((prev) => {
+            const explained = prev?.includes(" — ") ?? false;
+            if (!cause && explained) return prev; // the cause is already shown
+            if (cause) {
+              return hasOwnWispServer()
+                ? m
+                : `${m} — the public Wisp server only serves unkernel.dev and localhost, so this origin is refused. Build with VITE_WISP_URL set to a Wisp server that allows it.`;
+            }
+            return prev ?? m;
+          });
+          break;
+        }
       }
     });
 
@@ -472,7 +593,9 @@ export function App() {
 
     setBootStatus("Loading kernel"); setBootProgress(10);
     const tsConfig = createTailscaleConfig({ hostname: "liteos" });
-    worker.postMessage({ type: "boot", config: { distro: "/alpine.erofs", wispUrl: "wss://wisp.unkernel.dev:6680/", memoryMiB: 256, tailscale: tsConfig } });
+    const bootWisp = wispServers();
+    setBootedWisp(bootWisp[0]);
+    worker.postMessage({ type: "boot", config: { distro: "/alpine.erofs", wispUrl: bootWisp, memoryMiB: 256, tailscale: tsConfig } });
     setBootProgress(30); setTsStatus({ state: "loading" });
     const bootTimeout = setTimeout(() => { if (!bootDone) { addLog("Ready (timeout)"); finishBoot(); } }, 30000);
 
@@ -573,6 +696,17 @@ export function App() {
   }, [openTab, closeTab]);
 
   const handleTsLogin = () => { if (tsStatus.authUrl) openTailscaleLogin(tsStatus.authUrl); };
+
+  /** Pick a Wisp server: saved now, used by the next boot. */
+  const handleSelectWisp = (idOrUrl: string) => {
+    saveWispChoice(idOrUrl);
+    setWispChoice(idOrUrl);
+    setNetDown(null);
+  };
+  /** Reboot to apply a Wisp change: a fresh machine on the new server. */
+  const handleRestartForWisp = () => {
+    location.reload();
+  };
   const handleTsLogout = async () => {
     setTsPopupOpen(false);
     setTsStatus({ state: "off" });
@@ -718,6 +852,26 @@ export function App() {
             </button>
           </div>
 
+          {netDown && (
+            <div role="status" className="flex shrink-0 items-start gap-2 border-b border-line bg-warning/10 px-3 py-2 text-[12px] leading-relaxed text-ink">
+              <svg viewBox="0 0 24 24" fill="none" stroke="var(--k-warning)" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" className="mt-0.5 h-4 w-4 shrink-0">
+                <path d="M12 3.5L21.5 20h-19L12 3.5z" /><path d="M12 9.5v5" /><path d="M12 17.2v.3" />
+              </svg>
+              <div className="min-w-0 flex-1">
+                <span className="font-medium">No guest network.</span>{" "}
+                <span className="text-muted">{netDown}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNetDown(null)}
+                aria-label="Dismiss network warning"
+                className="u-focus -mr-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-chip text-subtle transition-colors duration-120 hover:bg-raised hover:text-ink"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" className="h-3 w-3"><path d="M7 7l10 10M17 7L7 17" /></svg>
+              </button>
+            </div>
+          )}
+
           <div className="relative min-h-0 flex-1 overflow-hidden bg-sunken">
             {tabs.map((tab) => (
               <TermPane key={tab.id} tab={tab} hidden={tab.id !== activeId} mount={mountTerm} />
@@ -751,10 +905,10 @@ export function App() {
 
           <span className="mx-1.5 h-6 w-px shrink-0 bg-line" aria-hidden="true" />
 
-          <button type="button" onClick={() => setTsPopupOpen(!tsPopupOpen)} aria-label={`Tailscale, ${labelOf[tsStatus.state]}`} aria-expanded={tsPopupOpen} title={`Tailscale — ${labelOf[tsStatus.state]}`}
+          <button type="button" onClick={() => setTsPopupOpen(!tsPopupOpen)} aria-label={`Network, Tailscale ${labelOf[tsStatus.state]}`} aria-expanded={tsPopupOpen} title={`Network — Tailscale ${labelOf[tsStatus.state]}`}
             className="u-focus relative flex h-10 w-10 items-center justify-center rounded-control text-ink transition-colors duration-120 hover:bg-raised">
             <NetworkGlyph tone={toneOf(tsStatus.state)} />
-            {(tsStatus.state === "needs-login" || tsStatus.state === "needs-approval") && <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-warning" aria-hidden="true" />}
+            {(tsStatus.state === "needs-login" || tsStatus.state === "needs-approval" || netDown) && <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-warning" aria-hidden="true" />}
           </button>
 
           <Clock />
@@ -769,7 +923,16 @@ export function App() {
       {tsPopupOpen && (
         <>
           <div className="fixed inset-0 z-[199] bg-canvas-deep/20" onClick={() => setTsPopupOpen(false)} aria-hidden="true" />
-          <TailscalePopup ts={tsStatus} onLogin={handleTsLogin} onLogout={handleTsLogout} onClose={() => setTsPopupOpen(false)} />
+          <TailscalePopup
+            ts={tsStatus}
+            onLogin={handleTsLogin}
+            onLogout={handleTsLogout}
+            onClose={() => setTsPopupOpen(false)}
+            wisp={wispChoice}
+            bootedWisp={bootedWisp}
+            onSelectWisp={handleSelectWisp}
+            onRestart={handleRestartForWisp}
+          />
         </>
       )}
 

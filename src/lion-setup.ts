@@ -40,6 +40,18 @@ declare module "solid-js" {
         name?: string;
         label?: string;
       };
+      "liteos-terminal": HTMLAttributes<HTMLElement> & {
+        machine?: unknown;
+      };
+      "liteos-dock": HTMLAttributes<HTMLElement> & {
+        machine?: unknown;
+      };
+      "liteos-settings": HTMLAttributes<HTMLElement> & {
+        machine?: unknown;
+      };
+      "liteos-boot": HTMLAttributes<HTMLElement> & {
+        machine?: unknown;
+      };
     }
   }
 }

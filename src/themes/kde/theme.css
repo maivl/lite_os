@@ -3,95 +3,100 @@
 @tailwind utilities;
 
 /* ── Tokens ───────────────────────────────────────────────
-   Pure white desk, neutral greys, one cool accent for anything live or
-   chosen. No warm hue anywhere: every neutral carries zero chroma, so the
-   only colour on screen is the accent and the status tones.
-   Edges are real 1px borders; shadows only seat a surface above white.
+   Paper UI: zinc greys, white sheets, 1px hairlines, one near-black
+   accent. No gradients on the desk, no colour besides the status tones.
+   Elevation is small and black-alpha only; a surface is a border first,
+   a shadow second.
 */
 :root {
-  --k-font-sans: system-ui, -apple-system, "Segoe UI", "Noto Sans", sans-serif;
-  --k-font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, "SFMono-Regular", monospace;
+  --k-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --k-font-mono: "SF Mono", "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
 
   --k-radius-window: 12px;
-  --k-radius-panel: 14px;
-  --k-radius-control: 7px;
-  --k-radius-chip: 5px;
-  --k-dock-h: 54px;
+  --k-radius-panel: 12px;
+  --k-radius-control: 8px;
+  --k-radius-chip: 6px;
+  --k-dock-h: 50px;
 
-  --k-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --k-ease: cubic-bezier(0.4, 0, 0.2, 1);
 
-  /* Desk: white, with a barely-there neutral falloff so a floating window
-     still reads as lifted. Zero chroma: no cream, no sand, no tint. */
-  --k-desk-top: oklch(1 0 0);
-  --k-desk-base: oklch(0.996 0 0);
-  --k-desk-bottom: oklch(0.968 0 0);
+  /* Desk: flat zinc-50. No falloff, no tint. */
+  --k-desk-top: oklch(0.985 0 0);
+  --k-desk-base: oklch(0.985 0 0);
+  --k-desk-bottom: oklch(0.985 0 0);
 
-  --k-canvas: oklch(1 0 0);
-  --k-canvas-deep: oklch(0.962 0 0);
-  --k-canvas-raise: oklch(0.985 0 0);
+  --k-canvas: oklch(0.985 0 0);
+  --k-canvas-deep: oklch(0.96 0 0);
+  --k-canvas-raise: oklch(0.99 0 0);
 
-  /* Surfaces: white sheets on the white desk, separated by border and shadow. */
+  /* Surfaces: white sheets on the grey desk, separated by hairlines. */
   --k-surface: oklch(1 0 0);
-  --k-raised: oklch(0.955 0 0);
+  --k-raised: oklch(0.965 0 0);
   --k-sunken: oklch(1 0 0);
 
-  --k-text: oklch(0.19 0 0);
-  --k-text-muted: oklch(0.44 0 0);
-  --k-text-subtle: oklch(0.56 0 0);
+  --k-text: oklch(0.205 0 0);
+  --k-text-muted: oklch(0.442 0 0);
+  --k-text-subtle: oklch(0.556 0 0);
+  --k-text-faint: oklch(0.68 0 0);
 
-  --k-border: oklch(0.895 0 0);
-  --k-border-strong: oklch(0.79 0 0);
+  --k-border: oklch(0.919 0 0);
+  --k-border-strong: oklch(0.86 0 0);
 
-  --k-accent: oklch(0.545 0.145 255);
+  --k-accent: oklch(0.205 0 0);
   --k-accent-ink: oklch(1 0 0);
-  --k-accent-soft: oklch(0.545 0.145 255 / 0.09);
-  --k-positive: oklch(0.53 0.13 152);
-  --k-warning: oklch(0.6 0.14 72);
-  --k-negative: oklch(0.535 0.18 25);
-  --k-focus: oklch(0.545 0.145 255);
+  --k-accent-soft: oklch(0.205 0 0 / 0.06);
+  --k-positive: oklch(0.62 0.13 162);
+  --k-warning: oklch(0.64 0.15 62);
+  --k-warning-soft: oklch(0.64 0.15 62 / 0.08);
+  --k-negative: oklch(0.6 0.22 18);
+  --k-focus: oklch(0.205 0 0);
+  --k-scrim: oklch(0 0 0 / 0.3);
 
-  --k-elev-window: 0 0 0 1px oklch(0.895 0 0), 0 24px 48px -24px oklch(0 0 0 / 0.18), 0 3px 10px -4px oklch(0 0 0 / 0.06);
-  --k-elev-window-focus: 0 0 0 1px oklch(0.86 0 0), 0 30px 60px -26px oklch(0 0 0 / 0.24), 0 4px 14px -5px oklch(0 0 0 / 0.09);
-  --k-elev-panel: 0 0 0 1px oklch(0.895 0 0), 0 12px 28px -16px oklch(0 0 0 / 0.16), 0 2px 6px -3px oklch(0 0 0 / 0.06);
-  --k-elev-popup: 0 0 0 1px oklch(0.88 0 0), 0 20px 44px -20px oklch(0 0 0 / 0.2), 0 3px 10px -4px oklch(0 0 0 / 0.08);
+  --k-elev-window: 0 1px 3px 0 oklch(0 0 0 / 0.1), 0 1px 2px -1px oklch(0 0 0 / 0.1);
+  --k-elev-window-focus: 0 4px 12px -2px oklch(0 0 0 / 0.12), 0 2px 4px -2px oklch(0 0 0 / 0.08);
+  --k-elev-panel: 0 1px 2px 0 oklch(0 0 0 / 0.05);
+  --k-elev-popup: 0 12px 28px -10px oklch(0 0 0 / 0.2), 0 2px 6px -2px oklch(0 0 0 / 0.08);
 
-  --k-accent-wash: oklch(0.545 0.145 255 / 0.03);
+  --k-accent-wash: oklch(0 0 0 / 0.015);
 }
 
 :root[data-theme="dark"] {
-  --k-desk-top: oklch(0.205 0 0);
-  --k-desk-base: oklch(0.168 0 0);
-  --k-desk-bottom: oklch(0.132 0 0);
+  --k-desk-top: oklch(0.16 0 0);
+  --k-desk-base: oklch(0.16 0 0);
+  --k-desk-bottom: oklch(0.16 0 0);
 
-  --k-canvas: oklch(0.168 0 0);
-  --k-canvas-deep: oklch(0.126 0 0);
-  --k-canvas-raise: oklch(0.212 0 0);
+  --k-canvas: oklch(0.16 0 0);
+  --k-canvas-deep: oklch(0.12 0 0);
+  --k-canvas-raise: oklch(0.2 0 0);
 
-  --k-surface: oklch(0.243 0 0);
-  --k-raised: oklch(0.288 0 0);
-  --k-sunken: oklch(0.196 0 0);
+  --k-surface: oklch(0.205 0 0);
+  --k-raised: oklch(0.26 0 0);
+  --k-sunken: oklch(0.205 0 0);
 
-  --k-text: oklch(0.965 0 0);
-  --k-text-muted: oklch(0.755 0 0);
-  --k-text-subtle: oklch(0.645 0 0);
+  --k-text: oklch(0.96 0 0);
+  --k-text-muted: oklch(0.76 0 0);
+  --k-text-subtle: oklch(0.66 0 0);
+  --k-text-faint: oklch(0.55 0 0);
 
-  --k-border: oklch(0.335 0 0);
-  --k-border-strong: oklch(0.45 0 0);
+  --k-border: oklch(0.28 0 0);
+  --k-border-strong: oklch(0.36 0 0);
 
-  --k-accent: oklch(0.7 0.135 255);
+  --k-accent: oklch(0.96 0 0);
   --k-accent-ink: oklch(0.16 0 0);
-  --k-accent-soft: oklch(0.7 0.135 255 / 0.16);
-  --k-positive: oklch(0.73 0.13 152);
-  --k-warning: oklch(0.79 0.14 78);
-  --k-negative: oklch(0.69 0.17 25);
-  --k-focus: oklch(0.7 0.135 255);
+  --k-accent-soft: oklch(0.96 0 0 / 0.08);
+  --k-positive: oklch(0.74 0.14 162);
+  --k-warning: oklch(0.8 0.14 78);
+  --k-warning-soft: oklch(0.8 0.14 78 / 0.12);
+  --k-negative: oklch(0.68 0.18 18);
+  --k-focus: oklch(0.96 0 0);
+  --k-scrim: oklch(0 0 0 / 0.5);
 
-  --k-elev-window: 0 0 0 1px oklch(0.335 0 0), 0 28px 56px -26px oklch(0 0 0 / 0.66), 0 3px 10px -4px oklch(0 0 0 / 0.42);
-  --k-elev-window-focus: 0 0 0 1px oklch(0.39 0 0), 0 34px 66px -26px oklch(0 0 0 / 0.76), 0 4px 14px -5px oklch(0 0 0 / 0.48);
-  --k-elev-panel: 0 0 0 1px oklch(0.335 0 0), 0 14px 34px -18px oklch(0 0 0 / 0.6), 0 2px 6px -3px oklch(0 0 0 / 0.36);
-  --k-elev-popup: 0 0 0 1px oklch(0.35 0 0), 0 22px 48px -20px oklch(0 0 0 / 0.66), 0 3px 10px -4px oklch(0 0 0 / 0.4);
+  --k-elev-window: 0 1px 3px 0 oklch(0 0 0 / 0.4), 0 1px 2px -1px oklch(0 0 0 / 0.4);
+  --k-elev-window-focus: 0 6px 18px -4px oklch(0 0 0 / 0.5), 0 2px 6px -2px oklch(0 0 0 / 0.35);
+  --k-elev-panel: 0 1px 2px 0 oklch(0 0 0 / 0.3);
+  --k-elev-popup: 0 14px 32px -10px oklch(0 0 0 / 0.6), 0 2px 6px -2px oklch(0 0 0 / 0.3);
 
-  --k-accent-wash: oklch(0.7 0.135 255 / 0.05);
+  --k-accent-wash: oklch(0 0 0 / 0.04);
 }
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -102,42 +107,117 @@ body {
   font-family: var(--k-font-sans);
   background: var(--k-canvas);
   color: var(--k-text);
+  letter-spacing: -0.01em;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
 }
 
 #app { position: fixed; inset: 0; display: flex; flex-direction: column; height: 100dvh; }
 
-#desktop { position: relative; flex: 1; min-height: 0; z-index: 1; }
+#desktop { position: relative; flex: 1; min-height: 0; z-index: 1; overflow: hidden; }
 
-/* Desk: white. A neutral falloff toward the bottom edge and a whisper of the
-   accent at the top; no grain, no bloom, no warm gradient. */
+/* Desk: one flat tone. */
 .kde-wallpaper {
   position: absolute; inset: 0; z-index: 0;
-  background-color: var(--k-desk-base);
-  background-image:
-    radial-gradient(85% 45% at 50% -8%, var(--k-accent-wash) 0%, transparent 62%),
-    linear-gradient(180deg, var(--k-desk-top) 0%, var(--k-desk-base) 55%, var(--k-desk-bottom) 100%);
+  background: var(--k-desk-base);
 }
 
-/* xterm owns its inner DOM: the only part Tailwind cannot reach. The host
-   carries the inset, so xterm measures the padded box and never overflows. */
-#term-host { padding: 10px 16px 12px; }
-#term-host .xterm { height: 100%; }
-#term-host .xterm-viewport { background: transparent !important; }
-#term-host .xterm-viewport::-webkit-scrollbar { width: 10px; }
-#term-host .xterm-viewport::-webkit-scrollbar-thumb {
+/* xterm owns its inner DOM. The padding lives on .xterm itself, not on its
+   parent: FitAddon measures the parent's height and subtracts the terminal
+   element's own padding, so padding anywhere else is miscounted and the
+   last row renders past the pane. */
+[data-term-host] { position: absolute; inset: 0; }
+/* An inactive tab's pane is hidden, not removed: a live xterm keeps its
+   buffer and its measured size, and comes back where it was. `visibility`
+   inherits, so a hidden window hides every pane with it. */
+[data-term-host][data-active="false"] { visibility: hidden; }
+[data-term-host] .xterm { height: 100%; padding: 10px 16px 12px; }
+[data-term-host] .xterm-viewport { background: transparent !important; }
+[data-term-host] .xterm-viewport::-webkit-scrollbar { width: 10px; }
+[data-term-host] .xterm-viewport::-webkit-scrollbar-thumb {
   background: var(--k-border); border-radius: 5px;
   border: 3px solid transparent; background-clip: content-box;
 }
-#term-host .xterm-viewport::-webkit-scrollbar-thumb:hover { background: var(--k-border-strong); background-clip: content-box; }
-#term-host .xterm-viewport::-webkit-scrollbar-track { background: transparent; }
+[data-term-host] .xterm-viewport::-webkit-scrollbar-thumb:hover { background: var(--k-border-strong); background-clip: content-box; }
+[data-term-host] .xterm-viewport::-webkit-scrollbar-track { background: transparent; }
+
+/* App components contribute no box of their own: each renders one root
+   element into the light DOM, and that element is laid out by its parent —
+   the same DOM tree the components replace. */
+liteos-terminal,
+liteos-dock,
+liteos-settings,
+liteos-boot { display: contents; }
+
+/* ── Lion radio: Wisp server picker ─────────────────────── */
+/* Lion slots the radios into a block container inside its shadow root, so the
+   host's flex/gap never reaches them. The radios themselves are light DOM and
+   this stylesheet does own them, so the spacing is a margin between rows. */
+lion-radio + lion-radio { margin-top: 6px; }
+
+/* The whole row is the control: Lion itself only reacts to a click on the
+   native input, and its label slot does not forward one, so the row takes the
+   click (see liteos-settings) and the input stays visible but unfocusable. */
+lion-radio {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--k-border);
+  border-radius: var(--k-radius-control);
+  background: var(--k-surface);
+  cursor: pointer;
+  transition: border-color 120ms var(--k-ease), background-color 120ms var(--k-ease);
+}
+lion-radio:hover { border-color: var(--k-border-strong); background: var(--k-raised); }
+lion-radio[checked] {
+  border-color: var(--k-accent);
+  background: var(--k-raised);
+  box-shadow: inset 0 0 0 1px var(--k-accent);
+}
+
+/* The graphic is a native input, slotted in the light DOM by Lion. */
+lion-radio input[type="radio"] {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 2px 0 0;
+  border: 1px solid var(--k-border-strong);
+  border-radius: 50%;
+  background: var(--k-surface);
+  cursor: pointer;
+  transition: border-color 120ms var(--k-ease), background-color 120ms var(--k-ease),
+    box-shadow 120ms var(--k-ease);
+}
+lion-radio input[type="radio"]:checked {
+  border-color: var(--k-accent);
+  background: var(--k-accent);
+  box-shadow: inset 0 0 0 3px var(--k-surface);
+}
+lion-radio input[type="radio"]:focus-visible {
+  outline: 2px solid var(--k-focus);
+  outline-offset: 2px;
+}
+
+/* Lion's own chrome duplicates the input; the label slot carries our text. */
+lion-radio .choice-field__graphic-container { display: none; }
+lion-radio .choice-field__label { display: block; min-width: 0; flex: 1; }
+lion-radio .choice-field__help-text,
+lion-radio lion-validation-feedback { display: none; }
 
 /* Keyboard focus is part of the surface, never removed. */
 .u-focus:focus-visible {
   outline: 2px solid var(--k-focus);
   outline-offset: 2px;
 }
+
+.u-scrollbar { scrollbar-width: thin; scrollbar-color: var(--k-border) transparent; }
+.u-scrollbar::-webkit-scrollbar { width: 8px; height: 8px; }
+.u-scrollbar::-webkit-scrollbar-thumb { background: var(--k-border-strong); border-radius: 999px; }
+.u-scrollbar::-webkit-scrollbar-track { background: transparent; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

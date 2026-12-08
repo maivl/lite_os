@@ -1,177 +1,45 @@
 /**
- * Lion Web Component theming — maps the KDE design-system CSS variables
- * (--k-*) onto Lion's shadow-DOM elements.
+ * Lion Web Component theming.
  *
- * Lion components encapsulate their internals in Shadow DOM, so Tailwind
- * utility classes cannot reach inside. We style them here via :host,
- * ::part(), and ::slotted() selectors, referencing the same --k-* tokens
- * that the existing KDE theme (themes/kde/theme.css) defines.
+ * Lion 0.x's shadow roots expose no `part` attributes, so `::part(...)` rules
+ * are dead code: nothing in Lion matches them. What does work is styling the
+ * host (Lion sets display/box-shadow on the host) and the light-DOM children
+ * Lion slots in — its `<button>` is a slotted child, not hidden internals.
+ *
+ * The app's own components render into the light DOM, so Tailwind and the
+ * --k-* tokens already apply to them; this file only covers Lion.
  */
 
 /* ─── lion-button ─────────────────────────────────────────── */
+/* Every Lion button in the app is an icon or a chip drawn by the caller:
+   the host contributes no box, the slotted content already has one. */
 lion-button {
-  display: inline-flex;
-  cursor: pointer;
-  background: none;
-  border: none;
-  padding: 0;
-  font: inherit;
-  color: inherit;
-  border-radius: var(--k-radius-control, 6px);
-  /* Let the host shrink/grow with flexbox parents */
-  min-width: 0;
-}
-
-/* The internal <button> inside the shadow DOM — fill the host completely */
-lion-button::part(button) {
-  font-family: inherit;
-  font-size: inherit;
-  line-height: inherit;
-  font-weight: inherit;
-  border-radius: inherit;
-  border: none;
-  background: transparent;
-  color: inherit;
-  padding: 0;
-  margin: 0;
-  min-width: 0;
-  width: 100%;
-  height: 100%;
-  cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.5rem;
-  transition: background-color 120ms ease, color 120ms ease,
-    border-color 120ms ease, filter 120ms ease;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  background: none;
+  border: none;
+  padding: 0;
+  min-width: 0;
   -webkit-appearance: none;
   appearance: none;
-  /* Let text wrap if needed */
-  white-space: nowrap;
-  overflow: hidden;
 }
 
-/* Hover: inherit from host's Tailwind hover:bg-raised etc. */
-lion-button::part(button):hover {
-  background: inherit;
-}
-
-lion-button::part(button):focus-visible {
-  outline: 2px solid var(--k-focus, #2b6fd4);
+lion-button:focus-visible {
+  outline: 2px solid var(--k-focus);
   outline-offset: 2px;
+  border-radius: var(--k-radius-control);
 }
 
-/* Primary variant — accent-filled button (login, restart) */
-lion-button[variant="primary"]::part(button) {
-  background: var(--k-accent, #2b6fd4);
-  color: var(--k-accent-ink, #ffffff);
-  padding: 0 0.75rem;
-  height: 2.25rem;
-  font-weight: 500;
-  border-radius: var(--k-radius-control, 6px);
+lion-button[disabled] {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
-lion-button[variant="primary"]::part(button):hover {
-  filter: brightness(1.05);
-}
-
-/* Outline variant — bordered button (log out) */
-lion-button[variant="outline"]::part(button) {
-  border: 1px solid var(--k-border, #e2e2e2);
-  color: var(--k-text-muted, #6b6f75);
-  padding: 0 0.75rem;
-  height: 2rem;
-  font-weight: 500;
-  border-radius: var(--k-radius-control, 6px);
-}
-
-lion-button[variant="outline"]::part(button):hover {
-  border-color: var(--k-border-strong, #c4c4c4);
-  background: var(--k-raised, #f5f5f5);
-  color: var(--k-text, #1a1a1a);
-}
-
-/* ─── lion-dialog ─────────────────────────────────────────── */
-lion-dialog {
-  --lion-dialog-min-width: 320px;
-}
-
-lion-dialog::part(dialog) {
-  border-radius: var(--k-radius-panel, 10px);
-  border: 1px solid var(--k-border, #e2e2e2);
-  background: var(--k-surface, #ffffff);
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12);
-  font-family: inherit;
-  color: var(--k-text, #1a1a1a);
-}
-
-lion-dialog::part(overlay) {
-  background: rgba(0, 0, 0, 0.2);
-}
-
-/* ─── UI polish: smooth scrolling, better focus rings ─────── */
-
-/* Smooth scroll for tab overflow */
-[role="tablist"] {
-  scrollbar-width: thin;
-  scrollbar-color: var(--k-border, #e2e2e2) transparent;
-}
-
-[role="tablist"]::-webkit-scrollbar {
-  height: 3px;
-}
-
-[role="tablist"]::-webkit-scrollbar-thumb {
-  background: var(--k-border, #e2e2e2);
-  border-radius: 3px;
-}
-
-/* Nicer terminal pane transition */
+/* Terminal panes swap instantly: no fade, so a tab never looks dimmer. */
 [data-term-host] {
-  transition: opacity 150ms ease;
-}
-
-/* Dock shadow refinement */
-.shadow-panel {
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.04);
-}
-
-/* Window shadow refinement */
-.shadow-window-focus {
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12), 0 2px 8px rgba(0, 0, 0, 0.06);
-}
-
-/* Popup shadow refinement */
-.shadow-popup {
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.15), 0 4px 12px rgba(0, 0, 0, 0.08);
-}
-
-/* Boot screen gradient polish */
-.animate-boot-in {
-  animation: bootFadeIn 400ms cubic-bezier(0.32, 0.72, 0, 1);
-}
-
-@keyframes bootFadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-/* Window appear animation */
-.animate-window-in {
-  animation: windowSlideIn 280ms cubic-bezier(0.32, 0.72, 0, 1);
-}
-
-@keyframes windowSlideIn {
-  from { opacity: 0; transform: translateY(8px) scale(0.99); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
-}
-
-/* Popover animation */
-.animate-popover-in {
-  animation: popoverIn 200ms cubic-bezier(0.32, 0.72, 0, 1);
-}
-
-@keyframes popoverIn {
-  from { opacity: 0; transform: translateY(6px) scale(0.98); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
+  transition: none;
 }

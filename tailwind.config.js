@@ -13,6 +13,7 @@ export default {
         ink: 'var(--k-text)',
         muted: 'var(--k-text-muted)',
         subtle: 'var(--k-text-subtle)',
+        faint: 'var(--k-text-faint)',
         line: 'var(--k-border)',
         'line-strong': 'var(--k-border-strong)',
         accent: 'var(--k-accent)',
@@ -20,8 +21,10 @@ export default {
         'accent-soft': 'var(--k-accent-soft)',
         positive: 'var(--k-positive)',
         warning: 'var(--k-warning)',
+        'warning-soft': 'var(--k-warning-soft)',
         negative: 'var(--k-negative)',
         focus: 'var(--k-focus)',
+        scrim: 'var(--k-scrim)',
       },
       fontFamily: {
         sans: 'var(--k-font-sans)',

@@ -2,20 +2,34 @@
 <html lang="en" data-desktop="kde" data-theme="light">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>lite_os — KDE Plasma</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="color-scheme" content="light dark" />
+  <title>lite_os — Alpine Linux</title>
   <style>
-    /* Splash before React mounts */
-    #splash { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #141618; color: #fcfcfc; font-family: system-ui, sans-serif; }
-    #splash .dot { width: 8px; height: 8px; border-radius: 50%; background: #3daee9; margin: 0 4px; animation: bounce 1.4s infinite ease-in-out both; }
-    #splash .dot:nth-child(1) { animation-delay: -0.32s; }
-    #splash .dot:nth-child(2) { animation-delay: -0.16s; }
-    @keyframes bounce { 0%, 80%, 100% { transform: scale(0); } 40% { transform: scale(1); } }
+    /* Splash before React mounts: white desk, cool indicator. */
+    html { background: #ffffff; }
+    #splash {
+      position: fixed; inset: 0; display: grid; place-items: center;
+      background: linear-gradient(180deg, #ffffff 0%, #fbfbfb 55%, #f2f2f2 100%);
+      font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans", sans-serif;
+    }
+    #splash .mark {
+      width: 40px; height: 40px; border-radius: 50%;
+      border: 2px solid #e2e2e2; border-top-color: #2b6fd4;
+      animation: turn 0.9s cubic-bezier(0.32, 0.72, 0, 1) infinite;
+    }
+    @media (prefers-color-scheme: dark) {
+      html { background: #1a1a1a; }
+      #splash { background: linear-gradient(180deg, #262626 0%, #1f1f1f 55%, #141414 100%); }
+      #splash .mark { border-color: #3a3a3a; border-top-color: #7aa7f0; }
+    }
+    @keyframes turn { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { #splash .mark { animation-duration: 2s; } }
   </style>
 </head>
 <body>
   <div id="root">
-    <div id="splash"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
+    <div id="splash"><div class="mark"></div></div>
   </div>
   <script type="module" src="/src/main.tsx"></script>
 </body>

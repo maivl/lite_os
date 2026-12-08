@@ -1,66 +1,83 @@
+import { wispBackend, policyBackend, type NetBackend } from "unkernel";
+
 /**
- * Network module — Wisp Backend configuration
+ * A `ping` for a Wisp backend.
  *
- * Wisp is a WebSocket-based proxy protocol that allows browser-based
- * systems to make TCP/UDP connections. Browsers can't open raw TCP
- * sockets, so Wisp is THE networking backend for in-browser Linux.
+ * The Wisp protocol carries TCP and UDP only: there is no ICMP tunnel, so a
+ * guest `ping` of a host beyond the gateway has nowhere to go and the SDK
+ * answers "administratively prohibited". Browsers cannot send ICMP either.
  *
- * See: https://github.com/MercuryWorkshop/wisp-protocol
+ * What a browser can do is open a TCP connection to the host's HTTP port and
+ * ask for one byte back. That is the same question `ping` asks, one layer up,
+ * and it is the only honest signal available: a Wisp backend reports
+ * `onConnect` the moment it *sends* its CONNECT frame, before the remote has
+ * answered, so that event says nothing about reachability. Only a real reply,
+ * or a real refusal, does.
+ *
+ * The probe therefore succeeds when the host:
+ *   - answers with bytes (an HTTP status line), or
+ *   - resets the connection (ECONNREFUSED: it is up, just not on that port).
+ * It fails when nothing arrives within the budget, or the attempt errors.
  */
+const PROBE_PORTS = [80, 443];
 
-import { wispBackend, policyBackend } from "unkernel";
+/** A minimal HTTP request: enough for a server to answer something. */
+const request = (host: string) =>
+  new TextEncoder().encode(
+    `GET / HTTP/1.1\r\nHost: ${host}\r\nUser-Agent: liteos-ping\r\nAccept: */*\r\nConnection: close\r\n\r\n`,
+  );
 
-export interface NetworkConfig {
-  /** Wisp server URL, e.g. "wss://wisp.example/" */
-  wispUrl: string;
-  /** Optional: allow-list of hostnames the guest can connect to */
-  allowedHosts?: Set<string>;
-  /** Optional: custom DNS resolver (name → IPv4) */
-  dnsResolver?: (name: string) => Promise<string[]>;
+function probePort(backend: NetBackend, host: string, port: number, timeoutMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false;
+    let conn: ReturnType<NetBackend["connect"]> | null = null;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { conn?.destroy(); } catch {}
+      resolve(ok);
+    };
+    const timer = setTimeout(() => finish(false), Math.max(1200, timeoutMs));
+    try {
+      conn = backend.connect({ host, port }, {
+        // Not a signal (see above): the frame is merely queued.
+        onConnect: () => {
+          // Ask for something. A TLS port answers with handshake bytes; a
+          // plain HTTP port answers the request; both prove the host is there.
+          try { conn?.write(request(host)); } catch {}
+        },
+        // Any byte from the remote proves it is up.
+        onData: () => finish(true),
+        onEnd: () => finish(true),
+        onDrain: () => {},
+        onClose: (error: Error | null) => {
+          // A reset is an answer: the host exists, nothing listens there.
+          finish(!!error && (error as { code?: string }).code === "ECONNREFUSED");
+        },
+      });
+    } catch {
+      finish(false);
+    }
+  });
 }
 
 /**
- * Create a Wisp network backend for the unkernel guest.
- *
- * Architecture:
- *   Guest TCP/UDP → Wisp protocol over WebSocket → Wisp Server → Internet
- *
- * The Wisp server sees host names and ports the guest connects to,
- * and carries plain-HTTP content; TLS from the guest is end-to-end.
- *
- * In a browser, this is the only way to give the guest real networking.
- * In Node, you could use directBackend() instead, but we standardize on
- * Wisp for portability.
+ * The backend of a `net.backend.kind: "wisp"` spec, with a `ping` hook: the
+ * SDK's NetStack calls `backend.ping(host, timeoutMs)` for a guest's ICMP echo
+ * and replies only when it resolves true.
  */
-export function createNetwork(config: NetworkConfig) {
-  const { wispUrl, allowedHosts, dnsResolver } = config;
-
-  // Base Wisp backend — connects to the Wisp proxy server
-  let backend = wispBackend(wispUrl, {
-    // Custom DNS resolver if provided (e.g. DNS-over-HTTPS)
-    ...(dnsResolver ? { lookup: dnsResolver } : {}),
-  });
-
-  // If an allow-list is provided, wrap with policyBackend
-  // to filter which hosts the guest can reach
-  if (allowedHosts && allowedHosts.size > 0) {
-    backend = policyBackend(
-      backend,
-      ({ transport, name }) =>
-        transport === "tcp" && !!name && allowedHosts.has(name),
-      { connectByName: true }
-    );
-  }
-
+export function withPing(backend: NetBackend): NetBackend {
   return {
-    kind: "net" as const,
-    backend,
+    connect: backend.connect.bind(backend),
+    lookup: backend.lookup.bind(backend),
+    ...(backend.udp ? { udp: backend.udp.bind(backend) } : {}),
+    ...(backend.close ? { close: backend.close.bind(backend) } : {}),
+    ping: async (host: string, timeoutMs: number) => {
+      for (const port of PROBE_PORTS) {
+        if (await probePort(backend, host, port, timeoutMs)) return true;
+      }
+      return false;
+    },
   };
 }
-
-/**
- * Default Wisp URL — the official public Wisp demo server.
- * For production, you should run your own Wisp server.
- * See: https://github.com/MercuryWorkshop/wisp-protocol
- */
-export const DEFAULT_WISP_URL = "wss://wisp.mercurywork.shop/";

@@ -1,21 +1,32 @@
+// SPDX-License-Identifier: MIT
 /**
  * Kernel Worker — runs unkernel in a Web Worker
  *
- * unkernel's OPFS disk and snapshots run in a dedicated worker.
- * This worker handles:
- * - Kernel boot with Alpine distro
- * - Terminal I/O (output → main thread, input ← main thread)
- * - Snapshot save/restore
- * - Tailscale state persistence
+ * One kernel, many terminals. The console (hvc0) is terminal 0; every extra
+ * tab is a pty on its own (vm.spawn()), so opening a tab costs a shell, not a
+ * machine. Closing a tab ends just that pty; closing the window terminates the
+ * worker, and with it the kernel and every session.
  *
  * Message protocol:
- *   main → worker: { type: "boot", config } | { type: "input", data } | { type: "snapshot" } | { type: "restore", data }
- *   worker → main: { type: "output", data } | { type: "ready" } | { type: "error", message } | { type: "snapshot-result", data } | { type: "tailscale", event }
+ *   main → worker: { type: "boot", config }
+ *                  { type: "input", data }            console (terminal 0)
+ *                  { type: "attach", id, cols, rows } open a pty tab
+ *                  { type: "pty-input", id, data }
+ *                  { type: "pty-resize", id, cols, rows }
+ *                  { type: "pty-close", id }
+ *                  { type: "tailscale-status" } | { type: "tailscale-logout" }
+ *   worker → main: { type: "output", text }          console output
+ *                  { type: "userspace", why }
+ *                  { type: "ready" } | { type: "error", message }
+ *                  { type: "attached", id } | { type: "attach-error", id, message }
+ *                  { type: "pty-output", id, text } | { type: "pty-closed", id }
+ *                  { type: "tailscale", event } | { type: "tailscale-log" }
  */
 
 /// <reference lib="webworker" />
 
-import { createKernel, encodeSnapshot, decodeSnapshot } from "unkernel";
+import { createKernel, encodeSnapshot, decodeSnapshot, ConsoleRouter, type Pty, type NetBackend } from "unkernel";
+import { withPing } from "../network";
 
 // Worker context
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
@@ -32,7 +43,36 @@ interface BootConfig {
   memoryMiB?: number;
 }
 
-let vm: Awaited<ReturnType<typeof createKernel>> | null = null;
+/** The kernel as this worker holds it (inline: it runs on this thread). */
+type Vm = Awaited<ReturnType<typeof createKernel>>;
+
+let vm: Vm | null = null;
+
+/** Extra terminals: id -> its pty on the guest. */
+const ptys = new Map<string, Pty>();
+
+/** The kernel as an instance: spawn() lives on KernelInstance, not on the handle type. */
+type Spawnable = { spawn(file?: string, args?: readonly string[], opts?: { cols?: number; rows?: number }): Promise<Pty> };
+const instance = (): Spawnable | null => vm as unknown as Spawnable | null;
+
+/** Read a pty's output stream until it ends, forwarding every chunk. */
+async function pumpPty(id: string, pty: Pty): Promise<void> {
+  const reader = pty.output.getReader();
+  const decoder = new TextDecoder();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const text = decoder.decode(value, { stream: true });
+      if (text) ctx.postMessage({ type: "pty-output", id, text });
+    }
+  } catch {
+    // The stream errors once the session is gone (closed, reset, exited).
+  } finally {
+    ptys.delete(id);
+    ctx.postMessage({ type: "pty-closed", id });
+  }
+}
 
 ctx.addEventListener("message", async (event: MessageEvent) => {
   const msg = event.data;
@@ -58,25 +98,51 @@ ctx.addEventListener("message", async (event: MessageEvent) => {
           };
         }
 
-        // Create kernel with Alpine distro URL, OPFS data disk, Wisp network
-        // distro: URL string — unkernel reads it lazily with HTTP Range requests
+        // ConsoleRouter splits the console: dmesg noise goes to onKernelLine,
+        // the guest's own output to onUserOutput. Only the latter reaches the
+        // terminal, so a boot does not open with a hundred kernel lines; a
+        // panic or oops still shows, dimmed, so a real failure is never silent.
+        const router = new ConsoleRouter({
+          onUserspace: (why) => ctx.postMessage({ type: "userspace", why }),
+          onUserOutput: (text) => ctx.postMessage({ type: "output", text }),
+          onKernelLine: (line, info) => {
+            if (info.important) ctx.postMessage({ type: "output", text: `\x1b[2m${line}\x1b[0m\r\n` });
+          },
+        });
         vm = await createKernel({
           distro: config.distro,
           net: netSpec as any,
           disks: [{ kind: "data", template: "bundled", backend: "opfs" }],
           memoryMiB: config.memoryMiB ?? 256,
-          worker: true, // Already in a worker
+          // This code already runs in a Web Worker, so the kernel is inline
+          // here. `worker: true` would ask the SDK to start a second worker
+          // from inside this one, nesting a worker for nothing.
+          vsock: true, // the pty sessions of the extra terminal tabs
 
-          // Forward output to main thread
+          // Raw console bytes: routed here, never forwarded as they are.
           onOutput: (bytes: Uint8Array) => {
-            ctx.postMessage({ type: "output", data: bytes });
+            router.write(bytes);
           },
 
           // Forward Tailscale events to main thread
           onTailscale: (e: any) => {
             ctx.postMessage({ type: "tailscale", event: e });
           },
+
+          // SDK logs (Tailscale's control/DERP errors live here): the page only
+          // sees a bare "error" state otherwise. Lines that matter to a person
+          // are prefixed [tailscale]; the rest is diagnostic noise.
+          log: (msg: string) => {
+            if (/\[tailscale\]|tailscale|derp|control/i.test(msg)) ctx.postMessage({ type: "tailscale-log", message: msg });
+          },
         });
+
+        // The Wisp protocol carries TCP and UDP only, so the SDK has no ICMP
+        // and answers a guest `ping` of a remote host with "administratively
+        // prohibited". NetStack reads `backend.ping` on every echo request, so
+        // replacing the backend adds reachability probing through TCP.
+        const stack = (vm as unknown as { net?: { backend?: NetBackend } }).net;
+        if (stack?.backend) stack.backend = withPing(stack.backend);
 
         ctx.postMessage({ type: "ready" });
       } catch (err) {
@@ -84,11 +150,46 @@ ctx.addEventListener("message", async (event: MessageEvent) => {
       }
       break;
     }
-
     case "input": {
-      if (vm) {
-        vm.write(msg.data);
+      if (vm) vm.write(msg.data);
+      break;
+    }
+
+    case "attach": {
+      // A new terminal tab: a login shell on its own pty in the same guest.
+      const id: string = msg.id;
+      try {
+        const inst = instance();
+        if (!inst) throw new Error("this kernel cannot open a second terminal");
+        const pty = await inst.spawn(undefined, undefined, { cols: msg.cols ?? 80, rows: msg.rows ?? 24 });
+        ptys.set(id, pty);
+        ctx.postMessage({ type: "attached", id });
+        void pumpPty(id, pty);
+      } catch (err) {
+        ctx.postMessage({ type: "attach-error", id, message: String((err as Error)?.message ?? err) });
       }
+      break;
+    }
+
+    case "pty-input": {
+      const pty = ptys.get(msg.id);
+      if (pty) pty.write(msg.data);
+      break;
+    }
+
+    case "pty-resize": {
+      const pty = ptys.get(msg.id);
+      if (pty) pty.resize(msg.cols, msg.rows);
+      break;
+    }
+
+    case "pty-close": {
+      const pty = ptys.get(msg.id);
+      ptys.delete(msg.id);
+      if (pty) {
+        try { await pty.close(); } catch {}
+      }
+      ctx.postMessage({ type: "pty-closed", id: msg.id });
       break;
     }
 
@@ -105,11 +206,7 @@ ctx.addEventListener("message", async (event: MessageEvent) => {
           },
         });
         if (snapshotData) {
-          // Transfer the buffer to avoid copy
-          ctx.postMessage(
-            { type: "snapshot-result", data: snapshotData },
-            [snapshotData.buffer]
-          );
+          ctx.postMessage({ type: "snapshot-result", data: snapshotData }, [snapshotData.buffer]);
         }
       } catch (err) {
         ctx.postMessage({ type: "error", message: `Snapshot failed: ${err}` });
@@ -120,8 +217,6 @@ ctx.addEventListener("message", async (event: MessageEvent) => {
     case "restore": {
       try {
         const restoreSpec = decodeSnapshot(msg.data);
-        // Restore is done at createKernel time, so we store it
-        // and signal that the main thread should reboot with this restore
         ctx.postMessage({ type: "restore-ready", restore: restoreSpec });
       } catch (err) {
         ctx.postMessage({ type: "error", message: `Restore failed: ${err}` });
@@ -130,15 +225,25 @@ ctx.addEventListener("message", async (event: MessageEvent) => {
     }
 
     case "tailscale-set-exit": {
-      if (vm?.tailscale) {
-        vm.tailscale.setExitNode(msg.exitNode ?? null);
-      }
+      if (vm?.tailscale) vm.tailscale.setExitNode(msg.exitNode ?? null);
+      break;
+    }
+
+    case "tailscale-status": {
+      // Polled by the page: events alone can miss a transition (a tab that was
+      // backgrounded while the user approved the machine in another tab).
+      const ts = vm?.tailscale;
+      if (ts) ctx.postMessage({ type: "tailscale", event: { type: "status", status: ts.status() } });
       break;
     }
 
     case "tailscale-logout": {
-      if (vm?.tailscale) {
-        await vm.tailscale.logout();
+      // Expiring the key needs the live node; the page forgets the secrets either way.
+      try {
+        if (vm?.tailscale) await vm.tailscale.logout();
+        ctx.postMessage({ type: "tailscale-logout-done", ok: true });
+      } catch (err) {
+        ctx.postMessage({ type: "tailscale-logout-done", ok: false, message: String(err) });
       }
       break;
     }

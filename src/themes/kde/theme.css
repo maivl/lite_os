@@ -2,219 +2,147 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Tailwind-enhanced animations */
-@layer utilities {
-  .animate-fade-in { animation: fade-in 0.4s ease-out; }
-  .animate-slide-up { animation: slide-up 0.3s ease-out; }
-  .animate-pulse-slow { animation: pulse-slow 2s ease-in-out infinite; }
-  .animate-shimmer { animation: shimmer 2s linear infinite; }
-}
-@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
-@keyframes slide-up { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
-@keyframes pulse-slow { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
-@keyframes shimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
+/* ── Tokens ───────────────────────────────────────────────
+   Pure white desk, neutral greys, one cool accent for anything live or
+   chosen. No warm hue anywhere: every neutral carries zero chroma, so the
+   only colour on screen is the accent and the status tones.
+   Edges are real 1px borders; shadows only seat a surface above white.
+*/
+:root {
+  --k-font-sans: system-ui, -apple-system, "Segoe UI", "Noto Sans", sans-serif;
+  --k-font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, "SFMono-Regular", monospace;
 
-/* KDE Plasma 6 Breeze Dark theme for lite_os */
-:root[data-desktop="kde"] {
-  --k-window: #202326; --k-window-alt: #292c30; --k-view: #141618; --k-view-alt: #1d1f22;
-  --k-button: #292c30; --k-header: #292c30; --k-header-inactive: #202326;
-  --k-text: #fcfcfc; --k-text-inactive: #a1a9b1; --k-highlight: #3daee9; --k-highlight-text: #fcfcfc;
-  --k-link: #1d99f3; --k-negative: #da4453; --k-neutral: #f67400; --k-positive: #27ae60;
-  --k-frame: #4c4e51; --k-outline: #535659; --k-outline-inactive: #4c4e51;
-  --k-surface: color-mix(in srgb, var(--k-window) 88%, transparent);
-  --k-surface-blur: blur(20px) saturate(1.4);
-  --k-surface-shadow: 0 0 0 1px rgb(255 255 255 / 9%), 0 4px 16px rgb(0 0 0 / 42%);
-  --k-close-hover: #ff98a2;
-  --font-sans: "Noto Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --wm-title: 28px; --wm-btn: 20px; --dock-h: 54px;
-  --wm-shadow: 0 12px 48px rgb(0 0 0 / 30%), 0 6px 24px rgb(0 0 0 / 10%);
-  --wm-shadow-focus: 0 12px 48px rgb(0 0 0 / 60%), 0 6px 24px rgb(0 0 0 / 20%);
-  --wm-title-bg: var(--k-header-inactive); --wm-title-bg-focus: var(--k-header);
-  --wm-title-line: color-mix(in srgb, var(--k-frame) 60%, transparent);
-  --wm-border: var(--k-outline-inactive); --wm-border-focus: var(--k-outline);
-  --color-hover: #2a2e32; --color-line: #34373b;
+  --k-radius-window: 12px;
+  --k-radius-panel: 14px;
+  --k-radius-control: 7px;
+  --k-radius-chip: 5px;
+  --k-dock-h: 54px;
+
+  --k-ease: cubic-bezier(0.32, 0.72, 0, 1);
+
+  /* Desk: white, with a barely-there neutral falloff so a floating window
+     still reads as lifted. Zero chroma: no cream, no sand, no tint. */
+  --k-desk-top: oklch(1 0 0);
+  --k-desk-base: oklch(0.996 0 0);
+  --k-desk-bottom: oklch(0.968 0 0);
+
+  --k-canvas: oklch(1 0 0);
+  --k-canvas-deep: oklch(0.962 0 0);
+  --k-canvas-raise: oklch(0.985 0 0);
+
+  /* Surfaces: white sheets on the white desk, separated by border and shadow. */
+  --k-surface: oklch(1 0 0);
+  --k-raised: oklch(0.955 0 0);
+  --k-sunken: oklch(1 0 0);
+
+  --k-text: oklch(0.19 0 0);
+  --k-text-muted: oklch(0.44 0 0);
+  --k-text-subtle: oklch(0.56 0 0);
+
+  --k-border: oklch(0.895 0 0);
+  --k-border-strong: oklch(0.79 0 0);
+
+  --k-accent: oklch(0.545 0.145 255);
+  --k-accent-ink: oklch(1 0 0);
+  --k-accent-soft: oklch(0.545 0.145 255 / 0.09);
+  --k-positive: oklch(0.53 0.13 152);
+  --k-warning: oklch(0.6 0.14 72);
+  --k-negative: oklch(0.535 0.18 25);
+  --k-focus: oklch(0.545 0.145 255);
+
+  --k-elev-window: 0 0 0 1px oklch(0.895 0 0), 0 24px 48px -24px oklch(0 0 0 / 0.18), 0 3px 10px -4px oklch(0 0 0 / 0.06);
+  --k-elev-window-focus: 0 0 0 1px oklch(0.86 0 0), 0 30px 60px -26px oklch(0 0 0 / 0.24), 0 4px 14px -5px oklch(0 0 0 / 0.09);
+  --k-elev-panel: 0 0 0 1px oklch(0.895 0 0), 0 12px 28px -16px oklch(0 0 0 / 0.16), 0 2px 6px -3px oklch(0 0 0 / 0.06);
+  --k-elev-popup: 0 0 0 1px oklch(0.88 0 0), 0 20px 44px -20px oklch(0 0 0 / 0.2), 0 3px 10px -4px oklch(0 0 0 / 0.08);
+
+  --k-accent-wash: oklch(0.545 0.145 255 / 0.03);
 }
-:root[data-desktop="kde"][data-theme="light"] {
-  --k-window: #ffffff; --k-window-alt: #f0f1f2; --k-view: #fcfcfc; --k-view-alt: #f7f7f7;
-  --k-button: #e3e5e7; --k-header: #e8eaec; --k-header-inactive: #eff0f1;
-  --k-text: #1d1f22; --k-text-inactive: #6d747c; --k-highlight: #1d99f3; --k-highlight-text: #ffffff;
-  --k-link: #1d99f3; --k-negative: #da4453; --k-neutral: #f67400; --k-positive: #27ae60;
-  --k-frame: #b8bcc0; --k-outline: #9ca0a4; --k-outline-inactive: #b8bcc0;
-  --k-surface: color-mix(in srgb, var(--k-window) 88%, transparent);
-  --k-surface-blur: blur(20px) saturate(1.2);
-  --k-surface-shadow: 0 0 0 1px rgb(0 0 0 / 8%), 0 4px 16px rgb(0 0 0 / 12%);
-  --k-close-hover: #ff98a2;
-  --font-sans: "Noto Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --wm-title: 28px; --wm-btn: 20px; --dock-h: 54px;
-  --wm-shadow: 0 8px 32px rgb(0 0 0 / 12%), 0 4px 16px rgb(0 0 0 / 6%);
-  --wm-shadow-focus: 0 8px 32px rgb(0 0 0 / 18%), 0 4px 16px rgb(0 0 0 / 8%);
-  --wm-title-bg: var(--k-header-inactive); --wm-title-bg-focus: var(--k-header);
-  --wm-title-line: color-mix(in srgb, var(--k-frame) 40%, transparent);
-  --wm-border: var(--k-outline-inactive); --wm-border-focus: var(--k-outline);
-  --color-hover: #e8eaec; --color-line: #d4d6d8;
+
+:root[data-theme="dark"] {
+  --k-desk-top: oklch(0.205 0 0);
+  --k-desk-base: oklch(0.168 0 0);
+  --k-desk-bottom: oklch(0.132 0 0);
+
+  --k-canvas: oklch(0.168 0 0);
+  --k-canvas-deep: oklch(0.126 0 0);
+  --k-canvas-raise: oklch(0.212 0 0);
+
+  --k-surface: oklch(0.243 0 0);
+  --k-raised: oklch(0.288 0 0);
+  --k-sunken: oklch(0.196 0 0);
+
+  --k-text: oklch(0.965 0 0);
+  --k-text-muted: oklch(0.755 0 0);
+  --k-text-subtle: oklch(0.645 0 0);
+
+  --k-border: oklch(0.335 0 0);
+  --k-border-strong: oklch(0.45 0 0);
+
+  --k-accent: oklch(0.7 0.135 255);
+  --k-accent-ink: oklch(0.16 0 0);
+  --k-accent-soft: oklch(0.7 0.135 255 / 0.16);
+  --k-positive: oklch(0.73 0.13 152);
+  --k-warning: oklch(0.79 0.14 78);
+  --k-negative: oklch(0.69 0.17 25);
+  --k-focus: oklch(0.7 0.135 255);
+
+  --k-elev-window: 0 0 0 1px oklch(0.335 0 0), 0 28px 56px -26px oklch(0 0 0 / 0.66), 0 3px 10px -4px oklch(0 0 0 / 0.42);
+  --k-elev-window-focus: 0 0 0 1px oklch(0.39 0 0), 0 34px 66px -26px oklch(0 0 0 / 0.76), 0 4px 14px -5px oklch(0 0 0 / 0.48);
+  --k-elev-panel: 0 0 0 1px oklch(0.335 0 0), 0 14px 34px -18px oklch(0 0 0 / 0.6), 0 2px 6px -3px oklch(0 0 0 / 0.36);
+  --k-elev-popup: 0 0 0 1px oklch(0.35 0 0), 0 22px 48px -20px oklch(0 0 0 / 0.66), 0 3px 10px -4px oklch(0 0 0 / 0.4);
+
+  --k-accent-wash: oklch(0.7 0.135 255 / 0.05);
 }
+
 * { margin: 0; padding: 0; box-sizing: border-box; }
+
 html, body, #root { height: 100%; overflow: hidden; }
-body { font-family: var(--font-sans); background: var(--k-view); color: var(--k-text); -webkit-font-smoothing: antialiased; }
+
+body {
+  font-family: var(--k-font-sans);
+  background: var(--k-canvas);
+  color: var(--k-text);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
 #app { position: fixed; inset: 0; display: flex; flex-direction: column; height: 100dvh; }
-.kde-wallpaper { position: absolute; inset: 0; z-index: 0; background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%); }
-.kde-wallpaper::after { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse at 30% 40%, rgb(61 174 233 / 8%) 0%, transparent 50%), radial-gradient(ellipse at 70% 60%, rgb(29 153 243 / 6%) 0%, transparent 50%); }
-:root[data-theme="light"] .kde-wallpaper { background: linear-gradient(135deg, #e8ecf0 0%, #d4e4f0 50%, #b8d4e8 100%); }
-:root[data-theme="light"] .kde-wallpaper::after { background: radial-gradient(ellipse at 30% 40%, rgb(29 153 243 / 10%) 0%, transparent 50%), radial-gradient(ellipse at 70% 60%, rgb(61 174 233 / 8%) 0%, transparent 50%); }
+
 #desktop { position: relative; flex: 1; min-height: 0; z-index: 1; }
 
-/* ---- Window ---- */
-.wm-window {
-  position: absolute; display: flex; flex-direction: column;
-  background: var(--k-window); border-radius: 8px;
-  box-shadow: var(--wm-shadow); border: 1px solid var(--wm-border);
-  overflow: hidden;
-}
-.wm-body { flex: 1; min-height: 0; overflow: hidden; background: var(--k-view); position: relative; }
-
-/* ---- Breeze title bar ---- */
-.kde-title {
-  display: flex; align-items: center; gap: 4px;
-  height: 28px; padding: 0 4px 0 6px;
-  background: var(--wm-title-bg); border-bottom: 1px solid var(--wm-title-line);
-  user-select: none; flex-shrink: 0;
-}
-.kde-title-text { flex: 1; text-align: center; font-size: 13px; color: var(--k-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.kde-wbtns { display: flex; gap: 2px; }
-.kde-wbtn { display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: none; background: none; cursor: pointer; border-radius: 4px; }
-.kde-wbtn:hover { background: var(--color-hover); }
-.kde-wbtn[data-kind="close"]:hover { background: var(--k-negative); }
-.kde-wbtn svg { fill: none; stroke: var(--k-text); stroke-width: 1.5; stroke-linecap: round; }
-
-/* ---- KDE Panel ---- */
-.kde-panel-strip { position: relative; z-index: 100; flex-shrink: 0; padding: 8px; display: flex; justify-content: center; }
-.kde-panel {
-  display: flex; align-items: center; gap: 4px;
-  height: 46px; width: 100%; padding: 0 8px;
-  background: var(--k-surface); backdrop-filter: var(--k-surface-blur);
-  box-shadow: var(--k-surface-shadow); border-radius: 10px;
+/* Desk: white. A neutral falloff toward the bottom edge and a whisper of the
+   accent at the top; no grain, no bloom, no warm gradient. */
+.kde-wallpaper {
+  position: absolute; inset: 0; z-index: 0;
+  background-color: var(--k-desk-base);
+  background-image:
+    radial-gradient(85% 45% at 50% -8%, var(--k-accent-wash) 0%, transparent 62%),
+    linear-gradient(180deg, var(--k-desk-top) 0%, var(--k-desk-base) 55%, var(--k-desk-bottom) 100%);
 }
 
-/* ---- Kickoff button ---- */
-.kde-kickoff-btn { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; border: none; border-radius: 6px; background: none; cursor: pointer; color: var(--k-text); }
-.kde-kickoff-btn:hover { background: var(--color-hover); }
-
-/* ---- Task Manager ---- */
-.kde-tasks { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; }
-.kde-task { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; border: none; border-radius: 6px; background: none; cursor: pointer; position: relative; flex-shrink: 0; }
-.kde-task:hover { background: var(--color-hover); }
-.kde-task[data-state="focus"] { background: color-mix(in srgb, var(--k-highlight) 15%, transparent); }
-.kde-task[data-state="focus"]::before { content: ""; position: absolute; top: 0; left: 8px; right: 8px; height: 2px; background: var(--k-highlight); border-radius: 1px; }
-
-/* ---- Clock ---- */
-.kde-clock { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 12px; height: 40px; border: none; border-radius: 6px; background: none; cursor: pointer; color: var(--k-text); line-height: 1.2; }
-.kde-clock:hover { background: var(--color-hover); }
-.kde-clock-time { font-size: 13px; font-weight: 500; }
-.kde-clock-date { font-size: 11px; color: var(--k-text-inactive); }
-
-/* ---- Show Desktop ---- */
-.kde-showdesktop { display: flex; align-items: center; justify-content: center; width: 32px; height: 40px; border: none; border-radius: 6px; background: none; cursor: pointer; color: var(--k-text); }
-.kde-showdesktop:hover { background: var(--color-hover); }
-
-/* ---- Boot overlay ---- */
-.kde-boot { position: fixed; inset: 0; z-index: 999; display: flex; flex-direction: column; align-items: center; justify-content: center; background: var(--k-view); color: var(--k-text); font-family: var(--font-sans); }
-.kde-boot-logo { font-size: 48px; margin-bottom: 24px; }
-.kde-boot-status { font-size: 14px; color: var(--k-text-inactive); margin-bottom: 16px; }
-.kde-boot-bar { width: 200px; height: 4px; background: var(--k-window-alt); border-radius: 2px; overflow: hidden; }
-.kde-boot-bar-fill { height: 100%; background: var(--k-highlight); border-radius: 2px; transition: width 0.3s ease; }
-.kde-boot-log { position: fixed; bottom: 20px; left: 20px; right: 20px; max-height: 200px; overflow: auto; font-family: monospace; font-size: 12px; color: var(--k-text-inactive); opacity: 0.6; }
-
-/* ---- Terminal ---- */
-.kde-terminal { width: 100%; height: 100%; padding: 4px; }
-.kde-terminal .xterm { height: 100%; }
-
-/* ---- Tailscale ---- */
-.kde-tray-btn { display: flex; align-items: center; justify-content: center; width: 32px; height: 40px; border: none; border-radius: 6px; background: none; cursor: pointer; position: relative; }
-.kde-tray-btn:hover { background: var(--color-hover); }
-.kde-ts-badge { position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--k-neutral); }
-.kde-ts-overlay { position: fixed; inset: 0; z-index: 199; }
-.kde-ts-popup {
-  position: fixed; z-index: 200; bottom: 70px; right: 120px; width: 280px;
-  background: var(--k-surface); backdrop-filter: var(--k-surface-blur);
-  box-shadow: var(--k-surface-shadow); border-radius: 10px; overflow: hidden;
+/* xterm owns its inner DOM: the only part Tailwind cannot reach. The host
+   carries the inset, so xterm measures the padded box and never overflows. */
+#term-host { padding: 10px 16px 12px; }
+#term-host .xterm { height: 100%; }
+#term-host .xterm-viewport { background: transparent !important; }
+#term-host .xterm-viewport::-webkit-scrollbar { width: 10px; }
+#term-host .xterm-viewport::-webkit-scrollbar-thumb {
+  background: var(--k-border); border-radius: 5px;
+  border: 3px solid transparent; background-clip: content-box;
 }
-.kde-ts-header { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid var(--color-line); font-size: 14px; font-weight: 500; }
-.kde-ts-header button { border: none; background: none; cursor: pointer; color: var(--k-text-inactive); font-size: 14px; }
-.kde-ts-header button:hover { color: var(--k-text); }
-.kde-ts-body { padding: 14px; display: flex; flex-direction: column; gap: 8px; }
-.kde-ts-body p { font-size: 13px; color: var(--k-text); line-height: 1.4; margin: 0; }
-.kde-ts-hint { font-size: 11px !important; color: var(--k-text-inactive) !important; }
-.kde-ts-ok { color: var(--k-positive) !important; }
-.kde-ts-err { color: var(--k-negative) !important; }
-.kde-ts-addr { font-family: monospace; font-size: 12px; color: var(--k-highlight); }
-.kde-ts-login-btn {
-  padding: 8px 14px; border: none; border-radius: 6px; cursor: pointer;
-  background: var(--k-highlight); color: var(--k-highlight-text); font-size: 13px; font-weight: 500;
+#term-host .xterm-viewport::-webkit-scrollbar-thumb:hover { background: var(--k-border-strong); background-clip: content-box; }
+#term-host .xterm-viewport::-webkit-scrollbar-track { background: transparent; }
+
+/* Keyboard focus is part of the surface, never removed. */
+.u-focus:focus-visible {
+  outline: 2px solid var(--k-focus);
+  outline-offset: 2px;
 }
-.kde-ts-login-btn:hover { filter: brightness(1.1); }
-.kde-ts-logout-btn {
-  padding: 6px 14px; border: 1px solid var(--color-line); border-radius: 6px; cursor: pointer;
-  background: none; color: var(--k-text-inactive); font-size: 12px; margin-top: 4px;
-}
-.kde-ts-logout-btn:hover { background: var(--color-hover); color: var(--k-text); }
 
-/* ---- Mobile responsive ---- */
-@media (max-width: 768px) {
-  /* Panel: thinner, less padding */
-  .kde-panel-strip { padding: 4px; }
-  .kde-panel { height: 40px; gap: 2px; padding: 0 4px; border-radius: 8px; }
-  .kde-kickoff-btn { width: 36px; height: 36px; }
-  .kde-kickoff-btn svg { width: 22px; height: 22px; }
-  .kde-task { width: 36px; height: 36px; }
-
-  /* Clock: compact, time only */
-  .kde-clock { padding: 0 6px; height: 36px; }
-  .kde-clock-time { font-size: 12px; }
-  .kde-clock-date { display: none; }
-
-  /* Tray + showdesktop: touch-friendly */
-  .kde-tray-btn, .kde-showdesktop { width: 36px; height: 36px; }
-
-  /* Window: always fullscreen on mobile */
-  .wm-window { border-radius: 0 !important; }
-  .kde-title { height: 32px; }
-  .kde-title-text { font-size: 12px; }
-  .kde-wbtn { width: 28px; height: 28px; }
-
-  /* Tailscale popup: centered, full-width */
-  .kde-ts-popup {
-    bottom: 56px; left: 8px; right: 8px; width: auto;
-    border-radius: 8px;
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
   }
-
-  /* Boot screen: smaller */
-  .kde-boot-logo { font-size: 36px; margin-bottom: 16px; }
-  .kde-boot-status { font-size: 13px; margin-bottom: 12px; }
-  .kde-boot-bar { width: 160px; }
-  .kde-boot-log { font-size: 11px; bottom: 12px; left: 12px; right: 12px; }
-}
-
-@media (max-width: 480px) {
-  /* Very small phones: minimal panel */
-  .kde-panel { height: 36px; }
-  .kde-kickoff-btn { width: 32px; height: 32px; }
-  .kde-kickoff-btn svg { width: 20px; height: 20px; }
-  .kde-task, .kde-tray-btn, .kde-showdesktop { width: 32px; height: 32px; }
-  .kde-task svg, .kde-tray-btn svg, .kde-showdesktop svg { width: 16px; height: 16px; }
-  .kde-clock-time { font-size: 11px; }
-  .kde-ts-popup { bottom: 48px; }
-}
-
-/* ---- Touch targets: ≥44px on touch devices ---- */
-@media (pointer: coarse) {
-  .kde-kickoff-btn, .kde-task, .kde-tray-btn, .kde-showdesktop, .kde-clock {
-    min-width: 44px; min-height: 44px;
-  }
-  .kde-wbtn { min-width: 36px; min-height: 36px; }
-  .kde-ts-login-btn, .kde-ts-logout-btn { min-height: 44px; font-size: 14px; }
-}
-
-/* ---- Safe area insets (notch phones) ---- */
-@supports (padding: env(safe-area-inset-bottom)) {
-  .kde-panel-strip { padding-bottom: max(4px, env(safe-area-inset-bottom)); }
 }

@@ -170,27 +170,31 @@ function WispPicker(props: {
         <span class="font-mono text-[10px] text-subtle">guest network</span>
       </div>
 
-      <lion-radio-group
-        label="Wisp server"
-        onChange={(e: Event) => {
-          const target = e.target as any;
-          props.onSelect(target.checkedValue);
-        }}
-      >
-        <For each={WISP_CHOICES}>{(c) => (
-          <lion-radio
-            choice-value={c.id}
-            checked={c.url === currentUrl()}
-          >
-            <div class="flex items-start gap-2.5">
+      <div class="flex flex-col gap-1" role="radiogroup" aria-label="Wisp server">
+        <For each={WISP_CHOICES}>{(c) => {
+          const active = () => c.url === currentUrl();
+          return (
+            <lion-button
+              role="radio"
+              aria-checked={active()}
+              onClick={() => props.onSelect(c.id)}
+              class={`u-focus flex items-start gap-2.5 rounded-control border px-2.5 py-2 text-left transition-colors duration-120 ${
+                active() ? "border-accent/40 bg-accent-soft" : "border-line hover:border-line-strong hover:bg-raised"
+              }`}
+            >
+              <span class={`mt-[3px] flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border ${active() ? "border-accent" : "border-line-strong"}`}>
+                <Show when={active()}>
+                  <span class="h-1.5 w-1.5 rounded-full bg-accent" />
+                </Show>
+              </span>
               <span class="min-w-0 flex-1">
                 <span class="block text-[12px] text-ink">{c.label}</span>
                 <span class="block text-[11px] leading-snug text-subtle">{c.note}</span>
               </span>
-            </div>
-          </lion-radio>
-        )}</For>
-      </lion-radio-group>
+            </lion-button>
+          );
+        }}</For>
+      </div>
 
       <Show when={!isKnown()}>
         <div class="rounded-control border border-line px-2.5 py-2">

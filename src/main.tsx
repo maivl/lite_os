@@ -1,5 +1,8 @@
-import { createRoot } from "react-dom/client";
+/* @refresh reload */
+import { render } from "solid-js/web";
 import { App } from "./App";
+import "./lion-setup";
+import "./styles/lion-theme.css";
 import "./themes/kde/theme.css";
 
-createRoot(document.getElementById("root")!).render(<App />);
+render(() => <App />, document.getElementById("root")!);

@@ -1,7 +1,7 @@
 {
   "name": "lite_os",
   "version": "1.0.0",
-  "description": "Lightweight browser Linux based on unkernel — Alpine only, Wisp backend, Tailscale, cloud incremental backup",
+  "description": "Lightweight browser Linux based on unkernel \u2014 Alpine only, Wisp backend, Tailscale, cloud incremental backup",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -13,19 +13,23 @@
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/addon-web-links": "^0.11.0",
     "@xterm/xterm": "^5.5.0",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
+    "solid-js": "^1.9.3",
     "unkernel": "0.3.0-261202-b033dc7",
-    "wland": "^0.1.0-261205-78e4556"
+    "wland": "^0.1.0-261205-78e4556",
+    "lit": "^3.2.1",
+    "@lion/core": "^0.24.0",
+    "@lion/button": "^0.18.1",
+    "@lion/dialog": "^0.16.1",
+    "@lion/radio-group": "^0.21.1",
+    "@lion/fieldset": "^0.22.1",
+    "@lion/radio": "^0.4.6"
   },
   "devDependencies": {
-    "@types/react": "^19.3.3",
-    "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^4.7.0",
     "autoprefixer": "^10.7.1",
     "postcss": "^8.5.34",
     "tailwindcss": "^3.4.19",
     "typescript": "^5.6.0",
-    "vite": "^5.4.0"
+    "vite": "^5.4.0",
+    "vite-plugin-solid": "^2.11.0"
   }
 }

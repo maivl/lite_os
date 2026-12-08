@@ -1,0 +1,130 @@
+/**
+ * Lion Web Component theming — maps the KDE design-system CSS variables
+ * (--k-*) onto Lion's shadow-DOM elements.
+ *
+ * Lion components encapsulate their internals in Shadow DOM, so Tailwind
+ * utility classes cannot reach inside. We style them here via :host,
+ * ::part(), and ::slotted() selectors, referencing the same --k-* tokens
+ * that the existing KDE theme (themes/kde/theme.css) defines.
+ */
+
+/* ─── lion-button ─────────────────────────────────────────── */
+lion-button {
+  display: inline-flex;
+  cursor: pointer;
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  border-radius: var(--k-radius-control);
+}
+
+/* The internal <button> inside the shadow DOM */
+lion-button::part(button) {
+  font-family: var(--k-font-sans);
+  font-size: 13px;
+  line-height: 1;
+  border-radius: var(--k-radius-control);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--k-text);
+  padding: 0;
+  min-width: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  transition: background-color 120ms var(--k-ease), color 120ms var(--k-ease),
+    border-color 120ms var(--k-ease);
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+lion-button::part(button):hover {
+  background: var(--k-raised);
+}
+
+lion-button::part(button):focus-visible {
+  outline: 2px solid var(--k-focus);
+  outline-offset: 2px;
+}
+
+/* Primary variant — accent-filled button (login, restart) */
+lion-button[variant="primary"]::part(button) {
+  background: var(--k-accent);
+  color: var(--k-accent-ink);
+  border-color: transparent;
+  padding: 0 0.75rem;
+  height: 2.25rem;
+  font-weight: 500;
+}
+
+lion-button[variant="primary"]::part(button):hover {
+  filter: brightness(1.05);
+}
+
+/* Outline variant — bordered button (log out) */
+lion-button[variant="outline"]::part(button) {
+  border-color: var(--k-border);
+  color: var(--k-text-muted);
+  padding: 0 0.75rem;
+  height: 2rem;
+  font-weight: 500;
+}
+
+lion-button[variant="outline"]::part(button):hover {
+  border-color: var(--k-border-strong);
+  background: var(--k-raised);
+  color: var(--k-text);
+}
+
+/* Danger variant — close/destroy button */
+lion-button[variant="danger"]::part(button):hover {
+  background: var(--k-negative);
+  color: var(--k-accent-ink);
+}
+
+/* ─── lion-radio-group & lion-radio ───────────────────────── */
+lion-radio-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+lion-radio {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+  cursor: pointer;
+}
+
+lion-radio::part(choice-label) {
+  font-family: var(--k-font-sans);
+  font-size: 12px;
+  color: var(--k-text);
+}
+
+lion-radio::part(choice-input) {
+  /* Lion renders a native radio inside; let the accent show through */
+  accent-color: var(--k-accent);
+}
+
+/* ─── lion-dialog ─────────────────────────────────────────── */
+lion-dialog {
+  --lion-dialog-min-width: 320px;
+}
+
+lion-dialog::part(dialog) {
+  border-radius: var(--k-radius-panel);
+  border: 1px solid var(--k-border);
+  background: var(--k-surface);
+  box-shadow: var(--k-elev-popup);
+  font-family: var(--k-font-sans);
+  color: var(--k-text);
+}
+
+lion-dialog::part(overlay) {
+  background: rgba(0, 0, 0, 0.2);
+}

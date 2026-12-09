@@ -63,6 +63,10 @@
 
   --k-elev-window: 0 1px 3px 0 oklch(0 0 0 / 0.1), 0 1px 2px -1px oklch(0 0 0 / 0.1);
   --k-elev-window-focus: 0 4px 12px -2px oklch(0 0 0 / 0.12), 0 2px 4px -2px oklch(0 0 0 / 0.08);
+  /* Notes cast a paper-like drop shadow: offset straight down-right, not
+     centred. Offset is fixed at 10px/10px; a wide, low-alpha blur keeps it soft
+     enough to read as lifted paper rather than a hard box. */
+  --k-elev-note: 10px 10px 32px -2px oklch(0 0 0 / 0.1), 10px 10px 14px -6px oklch(0 0 0 / 0.05);
   --k-elev-panel: 0 1px 2px 0 oklch(0 0 0 / 0.05);
   --k-elev-popup: 0 12px 28px -10px oklch(0 0 0 / 0.2), 0 2px 6px -2px oklch(0 0 0 / 0.08);
 
@@ -109,6 +113,7 @@
 
   --k-elev-window: 0 1px 3px 0 oklch(0 0 0 / 0.4), 0 1px 2px -1px oklch(0 0 0 / 0.4);
   --k-elev-window-focus: 0 6px 18px -4px oklch(0 0 0 / 0.5), 0 2px 6px -2px oklch(0 0 0 / 0.35);
+  --k-elev-note: 10px 10px 36px -2px oklch(0 0 0 / 0.4), 10px 10px 16px -6px oklch(0 0 0 / 0.2);
   --k-elev-panel: 0 1px 2px 0 oklch(0 0 0 / 0.3);
   --k-elev-popup: 0 14px 32px -10px oklch(0 0 0 / 0.6), 0 2px 6px -2px oklch(0 0 0 / 0.3);
 
@@ -190,6 +195,7 @@ liteos-terminal,
 liteos-stickers,
 liteos-dock,
 liteos-settings,
+liteos-files,
 liteos-boot { display: contents; }
 
 /* ── Lion radio: Wisp server picker ─────────────────────── */
@@ -261,19 +267,31 @@ lion-radio lion-validation-feedback { display: none; }
 }
 [data-note-text][contenteditable="true"]:empty::before { content: ""; }
 
-/* While a dragged note is aligned with a neighbour, ring it so the snap is
-   felt, not just seen. */
+/* While a dragged note is aligned with a neighbour, show a thin accent line so
+   the snap is felt, not just seen. A hairline outline, not a 2px block of
+   near-black accent (which read as a hard black frame mid-drag). */
 [data-sticker][data-snapped] > div {
-  box-shadow: 0 0 0 2px var(--k-accent), var(--k-elev-window-focus);
+  outline: 1.5px solid color-mix(in oklab, var(--k-accent) 45%, transparent);
+  outline-offset: 2px;
 }
 [data-sticker][data-pinned] { cursor: default; }
 
+/* Keep the grab cursor for the whole drag, not just on the body: capture makes
+   the note the hit target, so the cursor must be set on it and its contents. */
+[data-sticker][data-dragging],
+[data-sticker][data-dragging] * { cursor: grabbing !important; user-select: none; }
+[data-sticker][data-resizing],
+[data-sticker][data-resizing] * { cursor: nwse-resize !important; user-select: none; }
+
 /* Frosted paper. Real translucency comes from backdrop-filter, not opacity:
-   `opacity: .9` on the note faded its text too, which read as "not applied". */
+   `opacity: .9` on the note faded its text too, which read as "not applied".
+   A note is square-cornered and borderless by design, and casts a paper-like
+   shadow offset down-right (see --k-elev-note). */
 .note-glass {
   background: color-mix(in oklab, var(--note-bg) 60%, transparent);
   backdrop-filter: blur(6px) saturate(1.05);
   -webkit-backdrop-filter: blur(6px) saturate(1.05);
+  box-shadow: var(--k-elev-note);
 }
 @supports not (backdrop-filter: blur(6px)) {
   .note-glass { background: var(--note-bg); }

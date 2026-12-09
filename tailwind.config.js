@@ -42,6 +42,7 @@ export default {
       boxShadow: {
         window: 'var(--k-elev-window)',
         'window-focus': 'var(--k-elev-window-focus)',
+        note: 'var(--k-elev-note)',
         panel: 'var(--k-elev-panel)',
         popup: 'var(--k-elev-popup)',
       },

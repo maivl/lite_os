@@ -55,6 +55,9 @@ declare module "solid-js" {
       "liteos-note-git": HTMLAttributes<HTMLElement> & {
         machine?: unknown;
       };
+      "liteos-files": HTMLAttributes<HTMLElement> & {
+        machine?: unknown;
+      };
       "liteos-boot": HTMLAttributes<HTMLElement> & {
         machine?: unknown;
       };

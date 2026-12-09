@@ -1,5 +1,6 @@
 import { html, nothing } from "lit";
-import { LiteElement } from "./lite-element";
+import { MachineElement } from "./machine-element";
+import type { Machine } from "../machine";
 
 /**
  * <liteos-boot> — the boot overlay: a spinner that doubles as a progress ring,
@@ -8,29 +9,12 @@ import { LiteElement } from "./lite-element";
  * Renders nothing once the machine is ready; the element stays in the tree so
  * it can show again on a reload without the shell having to manage it.
  */
-export class LiteOSBoot extends LiteElement {
+export class LiteOSBoot extends MachineElement {
   static properties = {
     machine: { attribute: false },
   };
 
-  declare machine: import("../machine").Machine;
-
-  private re = () => this.requestUpdate();
-  private bound?: import("../machine").Machine;
-
-
-  disconnectedCallback() {
-    super.disconnectedCallback();
-    this.bound?.removeEventListener("change", this.re);
-  }
-
-  updated(changed: Map<string, unknown>) {
-    if (changed.has("machine") && this.machine && this.machine !== this.bound) {
-      this.bound?.removeEventListener("change", this.re);
-      this.bound = this.machine;
-      this.machine.addEventListener("change", this.re);
-    }
-  }
+  declare machine: Machine;
 
   render() {
     const m = this.machine;

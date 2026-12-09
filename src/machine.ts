@@ -13,6 +13,18 @@ import {
   type NoteColor,
   type Sticker,
 } from "./stickers";
+import {
+  FILES_ROOT,
+  base64ToBytes,
+  joinPath,
+  listCommand,
+  parentPath,
+  parseListing,
+  safeName,
+  shq,
+  uniqueName,
+  type FileEntry,
+} from "./files";
 
 export type Theme = "light" | "dark";
 export type Phase = "booting" | "ready" | "error";
@@ -32,6 +44,18 @@ export type Tab = {
 };
 
 export const CONSOLE_ID = "console";
+
+/** One file being written into the guest, shown as a row in the Files window. */
+export interface UploadJob {
+  id: string;
+  name: string;
+  /** Directory it is being written into, absolute in the guest. */
+  dir: string;
+  total: number;
+  done: number;
+  status: "uploading" | "done" | "error";
+  error?: string;
+}
 
 export const resolveTheme = (): Theme =>
   typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
@@ -99,6 +123,15 @@ export class Machine extends EventTarget {
   private _gitBusy = false;
   private _gitLog: string[] = [];
   private _noteGitOpen = false;
+  private _filesOpen = false;
+  private _filesPath = FILES_ROOT;
+  private _filesEntries: FileEntry[] = [];
+  private _filesBusy = false;
+  private _filesError: string | null = null;
+  private _filesSelected = new Set<string>();
+  private _filesDropping = false;
+  private _filesUploads: UploadJob[] = [];
+  private filesReq = 0;
   private gitWatch: ReturnType<typeof setInterval> | null = null;
   /** Last seen repo signature; a change here means someone edited a .md file. */
   private gitSignature = "";
@@ -131,6 +164,15 @@ export class Machine extends EventTarget {
   get noteGitOpen() { return this._noteGitOpen; }
   /** True while the repo watcher is running (autoSync on, repo configured). */
   get gitWatching() { return this.gitWatch !== null; }
+
+  get filesOpen() { return this._filesOpen; }
+  get filesPath() { return this._filesPath; }
+  get filesEntries() { return this._filesEntries; }
+  get filesBusy() { return this._filesBusy; }
+  get filesError() { return this._filesError; }
+  get filesSelected() { return this._filesSelected; }
+  get filesDropping() { return this._filesDropping; }
+  get filesUploads() { return this._filesUploads; }
 
   get showWindow() { return this._winState !== "minimized" && this._winState !== "closed"; }
   get taskActive() { return this._winState !== "closed" && this._winState !== "minimized"; }
@@ -309,7 +351,7 @@ export class Machine extends EventTarget {
   }
 
   /** Run a shell command in the guest; resolves with its output and exit code. */
-  exec(command: string, opts?: { cwd?: string; input?: string; timeout?: number }): Promise<ExecReply> {
+  exec(command: string, opts?: { cwd?: string; input?: string | Uint8Array; timeout?: number }): Promise<ExecReply> {
     if (!this.worker) return Promise.reject(new Error("VM not running"));
     const id = `exec-${++this.execSeq}`;
     return new Promise<ExecReply>((resolve, reject) => {
@@ -721,6 +763,268 @@ export class Machine extends EventTarget {
     // An emptied note should not leave a file behind: drop it from the repo.
     const write = s && s.text.trim() ? this.gitWriteNote(id) : this.gitRemoveNote(id);
     write.catch((e) => this.gitLogLine(`Error: ${(e as Error).message}`));
+  }
+
+  // ── files ─────────────────────────────────────────────────
+  toggleFiles(): void {
+    this._filesOpen = !this._filesOpen;
+    if (this._filesOpen && this._filesEntries.length === 0) void this.filesRefresh();
+    this.changed();
+  }
+  closeFiles(): void {
+    if (!this._filesOpen) return;
+    this._filesOpen = false;
+    this.changed();
+  }
+
+  /** The entry in the current directory with this name, if any. */
+  fileEntry(name: string): FileEntry | undefined {
+    return this._filesEntries.find((e) => e.name === name);
+  }
+
+  filesSetSelected(name: string, on: boolean): void {
+    const next = new Set(this._filesSelected);
+    if (on) next.add(name); else next.delete(name);
+    this._filesSelected = next;
+    this.changed();
+  }
+  filesClearSelection(): void {
+    if (!this._filesSelected.size) return;
+    this._filesSelected = new Set();
+    this.changed();
+  }
+  filesSelectAll(): void {
+    this._filesSelected = new Set(this._filesEntries.map((e) => e.name));
+    this.changed();
+  }
+
+  /** Flag that a drag is hovering the window, so the view can show a drop veil. */
+  filesSetDropping(on: boolean): void {
+    if (this._filesDropping === on) return;
+    this._filesDropping = on;
+    this.changed();
+  }
+
+  /** Re-read the current directory from the guest. */
+  async filesRefresh(): Promise<void> {
+    return this.filesLoad(this._filesPath);
+  }
+
+  /** Change directory and read it. A failed cd leaves the view where it was. */
+  async filesLoad(path: string): Promise<void> {
+    if (!this.worker) return;
+    const req = ++this.filesReq;
+    this._filesBusy = true;
+    this._filesError = null;
+    this.changed();
+    try {
+      const r = await this.exec(listCommand(path), { timeout: 15000 });
+      if (req !== this.filesReq) return; // a newer load won
+      if (r.exitCode !== 0) {
+        const msg = (r.stderr || r.stdout).trim() || "not a directory";
+        if (path !== this._filesPath) {
+          // Navigation failed: just report it, do not leave a stale listing.
+          this._filesError = msg;
+        } else {
+          this._filesEntries = [];
+          this._filesError = msg;
+        }
+        return;
+      }
+      this._filesPath = path.replace(/\/+$/, "") || "/";
+      this._filesEntries = parseListing(r.stdout);
+      this._filesSelected = new Set();
+    } catch (err) {
+      if (req === this.filesReq) this._filesError = (err as Error).message;
+    } finally {
+      if (req === this.filesReq) {
+        this._filesBusy = false;
+        this.changed();
+      }
+    }
+  }
+
+  async filesUp(): Promise<void> {
+    const up = parentPath(this._filesPath);
+    if (up !== this._filesPath) await this.filesLoad(up);
+  }
+
+  /** Open a directory (by name) or report what a file is. */
+  async filesOpenEntry(name: string): Promise<void> {
+    const e = this.fileEntry(name);
+    if (!e) return;
+    if (e.dir) await this.filesLoad(joinPath(this._filesPath, name));
+  }
+
+  async filesNewFolder(): Promise<void> {
+    const name = safeName(uniqueName(new Set(this._filesEntries.map((e) => e.name)), "New Folder"));
+    if (!name) return;
+    const r = await this.exec(`mkdir -p ${shq(joinPath(this._filesPath, name))}`, { timeout: 10000 });
+    if (r.exitCode !== 0) {
+      this._filesError = (r.stderr || r.stdout).trim() || "mkdir failed";
+      this.changed();
+      return;
+    }
+    await this.filesRefresh();
+  }
+
+  /** Delete files/directories by name, then re-read. */
+  async filesDelete(names: string[]): Promise<void> {
+    if (!names.length) return;
+    const paths = names.map((n) => shq(joinPath(this._filesPath, n))).join(" ");
+    const r = await this.exec(`rm -rf -- ${paths}`, { timeout: 20000 });
+    if (r.exitCode !== 0) {
+      this._filesError = (r.stderr || r.stdout).trim() || "delete failed";
+      this.changed();
+      return;
+    }
+    await this.filesRefresh();
+  }
+
+  /** Rename a single entry in place; refuses names with slashes or empties. */
+  async filesRename(oldName: string, rawNew: string): Promise<boolean> {
+    const name = safeName(rawNew);
+    if (!name || name === oldName) return false;
+    if (this._filesEntries.some((e) => e.name === name)) {
+      this._filesError = `${name} already exists`;
+      this.changed();
+      return false;
+    }
+    const from = shq(joinPath(this._filesPath, oldName));
+    const to = shq(joinPath(this._filesPath, name));
+    const r = await this.exec(`mv -- ${from} ${to}`, { timeout: 10000 });
+    if (r.exitCode !== 0) {
+      this._filesError = (r.stderr || r.stdout).trim() || "rename failed";
+      this.changed();
+      return false;
+    }
+    await this.filesRefresh();
+    return true;
+  }
+
+  /** Make a fresh directory under the current one (used by uploads for drops). */
+  async filesMkdir(path: string): Promise<boolean> {
+    const r = await this.exec(`mkdir -p ${shq(path)}`, { timeout: 10000 });
+    return r.exitCode === 0;
+  }
+
+  /**
+   * Read a file's bytes out of the guest.
+   * `base64` is used because exec returns text; it round-trips any binary.
+   */
+  async filesReadBytes(path: string): Promise<Uint8Array> {
+    const r = await this.exec(`base64 < ${shq(path)}`, { timeout: 30000 });
+    if (r.exitCode !== 0) throw new Error((r.stderr || r.stdout).trim() || `cannot read ${path}`);
+    return base64ToBytes(r.stdout);
+  }
+
+  /**
+   * Write a file into the guest. Content is streamed on the command's stdin as
+   * bytes, so nothing has to survive shell quoting — only the path does.
+   */
+  async filesWriteBytes(dir: string, name: string, bytes: Uint8Array): Promise<void> {
+    const path = joinPath(dir, name);
+    const r = await this.exec(`cat > ${shq(path)}`, { input: bytes, timeout: 60000 });
+    if (r.exitCode !== 0) throw new Error((r.stderr || r.stdout).trim() || `cannot write ${path}`);
+  }
+
+  /** Open a file in the browser: read it out, then trigger a download. */
+  async filesDownload(name: string): Promise<void> {
+    const e = this.fileEntry(name);
+    if (!e || e.dir) return;
+    const path = joinPath(this._filesPath, name);
+    this._filesBusy = true;
+    this.changed();
+    try {
+      const bytes = await this.filesReadBytes(path);
+      const blob = new Blob([bytes.slice().buffer]);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch (err) {
+      this._filesError = (err as Error).message;
+      this.changed();
+    } finally {
+      this._filesBusy = false;
+      this.changed();
+    }
+  }
+
+  /**
+   * Upload host files into the current directory (or `into` for a dropped
+   * folder's contents). Existing names get a " (n)" suffix, so nothing is
+   * silently overwritten. Progress is tracked per file for the view.
+   */
+  async filesUpload(files: File[], into?: string): Promise<void> {
+    if (!files.length || !this.worker) return;
+    const dir = into ?? this._filesPath;
+    // Names already taken in the *target* directory, known and unknown.
+    const taken = into && into !== this._filesPath
+      ? new Set<string>()
+      : new Set(this._filesEntries.map((e) => e.name));
+
+    for (const file of files) {
+      const name = uniqueName(taken, safeName(file.name) ?? "upload.bin");
+      taken.add(name);
+      const job: UploadJob = {
+        id: `up-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+        name,
+        dir,
+        total: file.size,
+        done: 0,
+        status: "uploading",
+      };
+      this._filesUploads = [...this._filesUploads, job];
+      this.changed();
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const path = joinPath(dir, name);
+        const r = await this.exec(`cat > ${shq(path)}`, { input: bytes, timeout: 120000 });
+        if (r.exitCode !== 0) throw new Error((r.stderr || r.stdout).trim() || "write failed");
+        this.updateUpload(job.id, { done: job.total, status: "done" });
+      } catch (err) {
+        this.updateUpload(job.id, { status: "error", error: (err as Error).message });
+      }
+    }
+
+    // Finished rows linger briefly so the user sees them complete.
+    setTimeout(() => {
+      this._filesUploads = this._filesUploads.filter((j) => j.status === "uploading");
+      this.changed();
+    }, 4000);
+
+    if (dir === this._filesPath) await this.filesRefresh();
+  }
+
+  /** Upload a dropped directory tree, recreating its subfolders. */
+  async filesUploadTree(entries: { file: File; relPath: string }[]): Promise<void> {
+    for (const { file, relPath } of entries) {
+      const parts = relPath.split("/").filter(Boolean);
+      const name = parts.pop() ?? file.name;
+      let dir = this._filesPath;
+      for (const part of parts) {
+        dir = joinPath(dir, safeName(part) ?? "folder");
+        await this.filesMkdir(dir);
+      }
+      const safe = safeName(name) ?? "upload.bin";
+      await this.filesUpload([new File([file], safe)], dir);
+    }
+  }
+
+  filesClearUploads(): void {
+    if (!this._filesUploads.length) return;
+    this._filesUploads = [];
+    this.changed();
+  }
+
+  private updateUpload(id: string, patch: Partial<UploadJob>): void {
+    this._filesUploads = this._filesUploads.map((j) => (j.id === id ? { ...j, ...patch } : j));
+    this.changed();
   }
 
   // ── tailscale ─────────────────────────────────────────────

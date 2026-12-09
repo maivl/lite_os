@@ -1,7 +1,7 @@
 import { html, nothing } from "lit";
-import { LiteElement } from "./lite-element";
+import { MachineElement } from "./machine-element";
 import type { Machine } from "../machine";
-import { kickoffMark, networkGlyph, peekGlyph, terminalGlyph } from "./icons";
+import { filesGlyph, kickoffMark, networkGlyph, peekGlyph, terminalGlyph } from "./icons";
 import { stickerGlyph, gitGlyph } from "./sticker-icons";
 import { labelOf, toneOf } from "../status";
 
@@ -9,12 +9,17 @@ interface MenuItem {
   label: string;
   action: () => void;
   disabled?: boolean;
+  icon?: unknown;
+  /** Shown in the application menu as the entry's one-line description. */
+  hint?: string;
 }
 
 interface MenuState {
   x: number;
   y: number;
   items: MenuItem[];
+  /** Application launcher: wider rows with icons, anchored to the launcher. */
+  app?: boolean;
 }
 
 /**
@@ -24,7 +29,7 @@ interface MenuState {
  * Takes the machine, renders from it, and sends every click back through it:
  * no state lives here except the clock's own tick.
  */
-export class LiteOSDock extends LiteElement {
+export class LiteOSDock extends MachineElement {
   static properties = {
     machine: { attribute: false },
   };
@@ -33,8 +38,6 @@ export class LiteOSDock extends LiteElement {
 
   private now = new Date();
   private tick: ReturnType<typeof setInterval> | null = null;
-  private bound?: Machine;
-  private re = () => this.requestUpdate();
   private menu: MenuState | null = null;
 
 
@@ -57,15 +60,6 @@ export class LiteOSDock extends LiteElement {
     this.removeEventListener("contextmenu", this.onContextMenu);
     window.removeEventListener("pointerdown", this.onDismiss, true);
     window.removeEventListener("keydown", this.onEsc, true);
-    this.bound?.removeEventListener("change", this.re);
-  }
-
-  updated(changed: Map<string, unknown>) {
-    if (changed.has("machine") && this.machine && this.machine !== this.bound) {
-      this.bound?.removeEventListener("change", this.re);
-      this.bound = this.machine;
-      this.machine.addEventListener("change", this.re);
-    }
   }
 
   private onClick = (e: Event) => {
@@ -80,10 +74,43 @@ export class LiteOSDock extends LiteElement {
     const btn = (e.target as HTMLElement).closest<HTMLElement>("[data-action]");
     if (!btn) return;
     const m = this.machine;
-    if (btn.dataset.action === "task") m.toggleTask();
+    if (btn.dataset.action === "apps") this.openApps(btn);
+    else if (btn.dataset.action === "task") m.toggleTask();
     else if (btn.dataset.action === "network") m.toggleSettings();
     else if (btn.dataset.action === "stickers") m.newNote();
   };
+
+  /** The application launcher: the desktop's app entries live here. */
+  private openApps(btn: HTMLElement) {
+    const m = this.machine;
+    const r = btn.getBoundingClientRect();
+    this.menu = {
+      x: r.left,
+      y: r.top - 8,
+      app: true,
+      items: [
+        {
+          label: m.filesOpen ? "Files — focus" : "Files",
+          hint: "Browse, upload and manage the guest filesystem",
+          icon: filesGlyph(),
+          action: () => m.toggleFiles(),
+        },
+        {
+          label: m.showWindow ? "Terminal — focus" : "Terminal",
+          hint: "Alpine Linux shell",
+          icon: terminalGlyph(),
+          action: () => m.toggleTask(),
+        },
+        {
+          label: "New note",
+          hint: "Drop a sticky note on the desk",
+          icon: stickerGlyph(),
+          action: () => m.newNote(),
+        },
+      ],
+    };
+    this.requestUpdate();
+  }
 
   /**
    * Right-click on any dock target opens a small menu for that target. A dock is
@@ -145,6 +172,7 @@ export class LiteOSDock extends LiteElement {
 
   private renderMenu() {
     if (!this.menu) return nothing;
+    if (this.menu.app) return this.renderAppMenu();
     return html`
       <div data-menu-root role="menu"
         class="fixed z-[300] min-w-[180px] overflow-hidden rounded-panel border border-line bg-surface py-1 shadow-popup"
@@ -153,6 +181,28 @@ export class LiteOSDock extends LiteElement {
           <button type="button" role="menuitem" data-menu-index=${i} ?disabled=${it.disabled}
             class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12px] transition-colors duration-120 ${it.disabled ? "cursor-default text-subtle" : "text-ink hover:bg-raised"}">
             ${it.label}
+          </button>
+        `)}
+      </div>
+    `;
+  }
+
+  /** The launcher panel: an anchored card of apps, each with icon and hint. */
+  private renderAppMenu() {
+    if (!this.menu) return nothing;
+    return html`
+      <div data-menu-root role="menu" aria-label="Applications"
+        class="fixed z-[300] w-[268px] overflow-hidden rounded-panel border border-line bg-surface p-1.5 shadow-popup"
+        style=${`left:${this.menu.x}px; top:${this.menu.y}px; transform:translateY(-100%)`}>
+        <div class="px-2 pb-1.5 pt-1 text-[10px] font-medium uppercase tracking-wide text-subtle">Applications</div>
+        ${this.menu.items.map((it, i) => html`
+          <button type="button" role="menuitem" data-menu-index=${i} ?disabled=${it.disabled}
+            class="flex w-full items-center gap-2.5 rounded-control px-2 py-2 text-left transition-colors duration-120 ${it.disabled ? "cursor-default opacity-50" : "hover:bg-raised"}">
+            <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-control bg-accent-soft text-ink [&_svg]:h-[18px] [&_svg]:w-[18px]">${it.icon ?? nothing}</span>
+            <span class="min-w-0 flex-1">
+              <span class="block truncate text-[12px] font-medium text-ink">${it.label}</span>
+              ${it.hint ? html`<span class="mt-0.5 block text-[11px] leading-snug text-subtle">${it.hint}</span>` : nothing}
+            </span>
           </button>
         `)}
       </div>
@@ -172,8 +222,9 @@ export class LiteOSDock extends LiteElement {
     return html`
       <div class="relative z-[100] shrink-0 border-t border-line bg-surface">
         <div class="mx-auto flex h-dock max-w-[1180px] items-center gap-1 px-3">
-          <lion-button aria-label="Applications" title="Applications"
-            class="flex h-9 w-9 items-center justify-center rounded-control text-ink transition-colors duration-120 hover:bg-raised">
+          <lion-button data-action="apps" aria-label="Applications" title="Applications"
+            aria-expanded=${this.menu?.app ? "true" : "false"}
+            class="flex h-9 w-9 items-center justify-center rounded-control transition-colors duration-120 ${this.menu?.app ? "bg-raised text-ink" : "text-ink hover:bg-raised"}">
             ${kickoffMark()}
           </lion-button>
 

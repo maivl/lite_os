@@ -2,11 +2,10 @@ import { html, nothing } from "lit";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import { LiteElement } from "./lite-element";
+import { WindowElement } from "./window-element";
+import { closeButton } from "./ui";
 import { CONSOLE_ID, terminalTheme, type Machine, type Tab } from "../machine";
-import { closeGlyph, leaderGlyph, maxGlyph, minGlyph, plusGlyph, restoreGlyph, warningGlyph } from "./icons";
-
-const MOBILE_MAX = 768;
+import { leaderGlyph, maxGlyph, minGlyph, plusGlyph, restoreGlyph, warningGlyph } from "./icons";
 
 /**
  * <liteos-terminal> — the terminal window: title bar, tab strip, and one
@@ -22,10 +21,9 @@ const MOBILE_MAX = 768;
  * directive: a ref recreated on every render would remount every xterm on
  * every state change.
  *
- * Dragging lives here too: the window owns its position, and nothing else
- * needs to know it.
+ * Window geometry and dragging come from {@link WindowElement}.
  */
-export class LiteOSTerminal extends LiteElement {
+export class LiteOSTerminal extends WindowElement {
   static properties = {
     machine: { attribute: false },
     /** Set by the stylesheet/consumer; the machine's window state also hides it. */
@@ -41,32 +39,22 @@ export class LiteOSTerminal extends LiteElement {
 
   private terms = new Map<string, { term: Terminal; fit: FitAddon }>();
   private off: Array<() => void> = [];
-  private bound?: Machine;
-  private isMobile = false;
-  private pos = { x: 0, y: 0 };
-  private moved = false;
-  private drag: { active: boolean; dx: number; dy: number } = { active: false, dx: 0, dy: 0 };
   private fitTimer: ReturnType<typeof setTimeout> | null = null;
 
+  /** A maximized terminal is placed by its inset classes, not a drag position. */
+  protected override get canDrag(): boolean {
+    return super.canDrag && this.machine?.winState === "normal";
+  }
 
   connectedCallback() {
     super.connectedCallback();
-    this.isMobile = window.innerWidth <= MOBILE_MAX;
-    this.addEventListener("mousedown", this.onMouseDown);
     this.addEventListener("click", this.onClick);
-    window.addEventListener("resize", this.onResize);
-    window.addEventListener("mousemove", this.onMouseMove);
-    window.addEventListener("mouseup", this.onMouseUp);
     window.addEventListener("keydown", this.onKey, true);
   }
 
   disconnectedCallback() {
     super.disconnectedCallback();
-    this.removeEventListener("mousedown", this.onMouseDown);
     this.removeEventListener("click", this.onClick);
-    window.removeEventListener("resize", this.onResize);
-    window.removeEventListener("mousemove", this.onMouseMove);
-    window.removeEventListener("mouseup", this.onMouseUp);
     window.removeEventListener("keydown", this.onKey, true);
     this.off.forEach((f) => f());
     this.off = [];
@@ -74,21 +62,16 @@ export class LiteOSTerminal extends LiteElement {
     this.terms.clear();
   }
 
-  updated() {
-    if (this.machine && this.machine !== this.bound) this.bind(this.machine);
+  updated(changed: Map<string, unknown>) {
+    super.updated(changed);
     this.syncPanes();
     this.syncTheme();
     this.syncGeometry();
   }
 
-  private bind(machine: Machine) {
+  protected onMachineBound = (machine: Machine) => {
     this.off.forEach((f) => f());
     this.off = [];
-    this.bound = machine;
-    const re = () => this.requestUpdate();
-    machine.addEventListener("change", re);
-    this.off.push(() => machine.removeEventListener("change", re));
-
     const on = <T>(type: string, fn: (d: T) => void) => {
       const h = (e: Event) => fn((e as CustomEvent<T>).detail);
       machine.addEventListener(type, h);
@@ -154,38 +137,6 @@ export class LiteOSTerminal extends LiteElement {
     for (const { term } of this.terms.values()) term.options.theme = terminalTheme(dark);
   }
 
-  /** Center the window once, then keep it inside the desk. */
-  private syncGeometry() {
-    const m = this.machine;
-    if (!m) return;
-    const win = this.firstElementChild as HTMLElement | null;
-    if (!win) return;
-
-    // A maximized window is placed by its inset classes. The inline left/top
-    // from an earlier drag would beat those and push it off the desk, so they
-    // are cleared — the remembered position comes back when it is restored.
-    if (m.winState === "maximized" || this.isMobile) {
-      win.style.left = "";
-      win.style.top = "";
-      return;
-    }
-
-    const desk = this.parentElement;
-    if (!desk) return;
-    const d = desk.getBoundingClientRect();
-    const w = win.getBoundingClientRect();
-    const maxX = Math.max(0, d.width - w.width);
-    const maxY = Math.max(0, d.height - w.height);
-    if (!this.moved) {
-      this.pos = { x: (d.width - w.width) / 2, y: (d.height - w.height) / 2 };
-    }
-    const x = Math.min(Math.max(0, this.pos.x), maxX);
-    const y = Math.min(Math.max(0, this.pos.y), maxY);
-    this.pos = { x, y };
-    win.style.left = `${x}px`;
-    win.style.top = `${y}px`;
-  }
-
   private refitActive() {
     if (this.fitTimer) clearTimeout(this.fitTimer);
     this.fitTimer = setTimeout(() => {
@@ -201,34 +152,11 @@ export class LiteOSTerminal extends LiteElement {
   }
 
   private onResize = () => {
-    this.isMobile = window.innerWidth <= MOBILE_MAX;
     this.syncGeometry();
     this.refitActive();
   };
 
-  private onMouseDown = (e: MouseEvent) => {
-    const target = e.target as HTMLElement;
-    if (!target.closest("[data-drag-handle]")) return;
-    if (target.closest("lion-button")) return;
-    if (this.machine.winState !== "normal" || this.isMobile) return;
-    this.moved = true;
-    const desk = this.parentElement?.getBoundingClientRect();
-    this.drag = {
-      active: true,
-      dx: e.clientX - (desk?.left ?? 0) - this.pos.x,
-      dy: e.clientY - (desk?.top ?? 0) - this.pos.y,
-    };
-    e.preventDefault();
-  };
-
-  private onMouseMove = (e: MouseEvent) => {
-    if (!this.drag.active) return;
-    const desk = this.parentElement?.getBoundingClientRect();
-    this.pos = { x: e.clientX - (desk?.left ?? 0) - this.drag.dx, y: e.clientY - (desk?.top ?? 0) - this.drag.dy };
-    this.syncGeometry();
-  };
-
-  private onMouseUp = () => { this.drag.active = false; };
+  protected onDeskResized = () => this.refitActive();
 
   private onKey = (e: KeyboardEvent) => {
     if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
@@ -288,10 +216,7 @@ export class LiteOSTerminal extends LiteElement {
                 ${maximized ? restoreGlyph() : maxGlyph()}
               </lion-button>
             `}
-            <lion-button data-action="close-machine" aria-label="Close, end the machine" title="Close and end the machine"
-              class="flex h-6 w-6 items-center justify-center rounded-control text-muted transition-colors duration-120 hover:bg-raised hover:text-ink [&_svg]:h-4 [&_svg]:w-4">
-              ${closeGlyph()}
-            </lion-button>
+            ${closeButton({ action: "close-machine", label: "Close, end the machine", variant: "titlebar" })}
           </div>
         </div>
 

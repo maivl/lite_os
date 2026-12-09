@@ -1,5 +1,5 @@
 import { html, nothing } from "lit";
-import { LiteElement } from "./lite-element";
+import { MachineElement } from "./machine-element";
 import type { Machine } from "../machine";
 import {
   NOTE_COLORS,
@@ -14,7 +14,7 @@ import {
   type NoteInk,
   type Sticker,
 } from "../stickers";
-import { pinGlyph, topGlyph } from "./sticker-icons";
+import { pinGlyph, topGlyph, trashGlyph } from "./sticker-icons";
 import { noteFilename } from "../git-settings";
 import { renderMarkdown } from "../markdown";
 
@@ -67,15 +67,13 @@ interface Box {
  * The picker is a popover from the dock: a real panel with a border and its own
  * background, not a floating shadow, so it reads on the white desk.
  */
-export class LiteOSStickers extends LiteElement {
+export class LiteOSStickers extends MachineElement {
   static properties = {
     machine: { attribute: false },
   };
 
   declare machine: Machine;
 
-  private bound?: Machine;
-  private re = () => this.requestUpdate();
   private drag: { id: string; dx: number; dy: number } | null = null;
   private resize: {
     id: string;
@@ -89,6 +87,16 @@ export class LiteOSStickers extends LiteElement {
   private editingStarted: string | null = null;
   /** Note id whose delete is awaiting a second click to confirm. */
   private confirmingDelete: string | null = null;
+  /**
+   * Snap targets for the current drag, measured once on pointerdown. Re-measuring
+   * every pointermove meant a getBoundingClientRect (+ getComputedStyle) for every
+   * note and window on every frame — pure layout thrash. Nothing moves during a
+   * drag except the note under the cursor, so this is measured at the start.
+   */
+  private snapTargets: { x: number[]; y: number[] } | null = null;
+  /** Coalesce pointermove work to one per animation frame. */
+  private moveFrame = 0;
+  private pendingMove: PointerEvent | null = null;
 
   connectedCallback() {
     super.connectedCallback();
@@ -117,15 +125,11 @@ export class LiteOSStickers extends LiteElement {
     window.removeEventListener("pointermove", this.onPointerMove);
     window.removeEventListener("pointerup", this.onPointerUp);
     window.removeEventListener("pointercancel", this.onPointerUp);
-    this.bound?.removeEventListener("change", this.re);
+    if (this.moveFrame) { cancelAnimationFrame(this.moveFrame); this.moveFrame = 0; }
   }
 
   updated(changed: Map<string, unknown>) {
-    if (changed.has("machine") && this.machine && this.machine !== this.bound) {
-      this.bound?.removeEventListener("change", this.re);
-      this.bound = this.machine;
-      this.machine.addEventListener("change", this.re);
-    }
+    super.updated(changed);
     this.syncEditing();
   }
 
@@ -170,6 +174,7 @@ export class LiteOSStickers extends LiteElement {
         left: el.offsetLeft,
         top: el.offsetTop,
       };
+      el.setAttribute("data-resizing", "");
       return;
     }
 
@@ -178,9 +183,41 @@ export class LiteOSStickers extends LiteElement {
 
     const rect = el.getBoundingClientRect();
     this.drag = { id: s.id, dx: e.clientX - rect.left, dy: e.clientY - rect.top };
+    this.buildSnapTargets(s.id);
+    el.setAttribute("data-dragging", "");
     el.setPointerCapture?.(e.pointerId);
     e.preventDefault();
   };
+
+  /**
+   * Measure every other note and visible window once, at drag start.
+   * Reference edges (desk border) are added from the live desk rect in `snap`.
+   */
+  private buildSnapTargets(excludeId: string) {
+    const rect = this.deskRect();
+    if (!rect) { this.snapTargets = null; return; }
+    const xs: number[] = [0, rect.width];
+    const ys: number[] = [0, rect.height];
+    const add = (b: Box) => {
+      xs.push(b.l, b.l + b.w / 2, b.l + b.w);
+      ys.push(b.t, b.t + b.h / 2, b.t + b.h);
+    };
+
+    for (const s of this.machine.stickers) {
+      if (s.id === excludeId) continue;
+      const o = this.elOf(s.id);
+      if (!o) continue;
+      const r = o.getBoundingClientRect();
+      add({ l: r.left - rect.left, t: r.top - rect.top, w: r.width, h: r.height });
+    }
+    for (const win of document.querySelectorAll<HTMLElement>("[data-window]")) {
+      if (win.offsetParent === null || getComputedStyle(win).visibility === "hidden") continue;
+      const wr = win.getBoundingClientRect();
+      if (wr.width < 2 || wr.height < 2) continue;
+      add({ l: wr.left - rect.left, t: wr.top - rect.top, w: wr.width, h: wr.height });
+    }
+    this.snapTargets = { x: xs, y: ys };
+  }
 
   /** End the current edit when the press lands outside the edited note. */
   private onWindowPointerDown = (e: PointerEvent) => {
@@ -203,6 +240,18 @@ export class LiteOSStickers extends LiteElement {
   };
 
   private onPointerMove = (e: PointerEvent) => {
+    if (!this.drag && !this.resize) return;
+    this.pendingMove = e;
+    if (this.moveFrame) return;
+    this.moveFrame = requestAnimationFrame(() => {
+      this.moveFrame = 0;
+      const ev = this.pendingMove;
+      this.pendingMove = null;
+      if (ev) this.applyMove(ev);
+    });
+  };
+
+  private applyMove(e: PointerEvent) {
     const rect = this.deskRect();
     if (!rect) return;
 
@@ -228,7 +277,7 @@ export class LiteOSStickers extends LiteElement {
     let left = e.clientX - this.drag.dx - rect.left;
     let top = e.clientY - this.drag.dy - rect.top;
 
-    const snapped = this.snap(this.drag.id, { l: left, t: top, w, h }, rect);
+    const snapped = this.snap({ l: left, t: top, w, h }, rect);
     left = snapped.l;
     top = snapped.t;
 
@@ -240,9 +289,11 @@ export class LiteOSStickers extends LiteElement {
     el.style.left = `${left}px`;
     el.style.top = `${top}px`;
     el.toggleAttribute("data-snapped", snapped.hit);
-  };
+  }
 
   private onPointerUp = () => {
+    if (this.moveFrame) { cancelAnimationFrame(this.moveFrame); this.moveFrame = 0; }
+    this.pendingMove = null;
     const rect = this.deskRect();
 
     if (this.drag && rect) {
@@ -250,6 +301,7 @@ export class LiteOSStickers extends LiteElement {
       const el = this.elOf(id);
       if (el) {
         el.removeAttribute("data-snapped");
+        el.removeAttribute("data-dragging");
         const box = el.getBoundingClientRect();
         const cx = (box.left - rect.left) / rect.width;
         const cy = (box.top - rect.top) / rect.height;
@@ -258,63 +310,52 @@ export class LiteOSStickers extends LiteElement {
     }
     if (this.resize) {
       const el = this.elOf(this.resize.id);
-      if (el) this.machine.resizeSticker(this.resize.id, el.offsetWidth, el.offsetHeight);
+      if (el) {
+        el.removeAttribute("data-resizing");
+        this.machine.resizeSticker(this.resize.id, el.offsetWidth, el.offsetHeight);
+      }
     }
 
     this.drag = null;
     this.resize = null;
+    this.snapTargets = null;
   };
 
   /**
    * Nudge a dragged box so its edges or centre line up with a nearby note, the
-   * desk border, or the terminal window's frame. Returns the adjusted top-left
-   * and whether anything snapped.
+   * desk border, or a window's frame. Uses the targets measured at drag start so
+   * a frame costs arithmetic, not layout. Returns the adjusted top-left and
+   * whether anything snapped.
    */
-  private snap(id: string, box: Box, rect: DOMRect): { l: number; t: number; hit: boolean } {
-    const boxes: Box[] = [];
-    for (const s of this.machine.stickers) {
-      if (s.id === id) continue;
-      const o = this.elOf(s.id);
-      if (!o) continue;
-      const r = o.getBoundingClientRect();
-      boxes.push({ l: r.left - rect.left, t: r.top - rect.top, w: r.width, h: r.height });
-    }
-
-    // Reference lines to snap against, in desk coordinates: the desk border and
-    // any visible window frame. Each contributes the same edge set as a note.
-    const edgesX: number[] = [0, rect.width];
-    const edgesY: number[] = [0, rect.height];
-    for (const win of document.querySelectorAll<HTMLElement>("[data-window]")) {
-      if (win.offsetParent === null || getComputedStyle(win).visibility === "hidden") continue;
-      const wr = win.getBoundingClientRect();
-      if (wr.width < 2 || wr.height < 2) continue;
-      boxes.push({ l: wr.left - rect.left, t: wr.top - rect.top, w: wr.width, h: wr.height });
-    }
+  private snap(box: Box, rect: DOMRect): { l: number; t: number; hit: boolean } {
+    const targets = this.snapTargets;
+    const xs = targets ? targets.x : [0, rect.width];
+    const ys = targets ? targets.y : [0, rect.height];
 
     const myX = [box.l, box.l + box.w / 2, box.l + box.w];
     const myY = [box.t, box.t + box.h / 2, box.t + box.h];
     let bestX = { d: SNAP + 1, at: box.l };
     let bestY = { d: SNAP + 1, at: box.t };
 
-    const considerX = (t: number) => {
-      for (const m of myX) {
-        const d = t - m;
-        if (Math.abs(d) < Math.abs(bestX.d)) bestX = { d, at: box.l + d };
-      }
-    };
-    const considerY = (t: number) => {
-      for (const m of myY) {
-        const d = t - m;
-        if (Math.abs(d) < Math.abs(bestY.d)) bestY = { d, at: box.t + d };
+    const consider = (
+      lines: number[],
+      mine: number[],
+      best: { d: number; at: number },
+      origin: number,
+    ) => {
+      for (const t of lines) {
+        for (const m of mine) {
+          const d = t - m;
+          if (Math.abs(d) < Math.abs(best.d)) { best.d = d; best.at = origin + d; }
+        }
       }
     };
 
-    for (const o of boxes) {
-      for (const t of [o.l, o.l + o.w / 2, o.l + o.w]) considerX(t);
-      for (const t of [o.t, o.t + o.h / 2, o.t + o.h]) considerY(t);
-    }
-    for (const t of edgesX) considerX(t);
-    for (const t of edgesY) considerY(t);
+    consider(xs, myX, bestX, box.l);
+    consider(ys, myY, bestY, box.t);
+    // The desk border is always a reference line, even with no other targets.
+    for (const t of [0, rect.width]) consider([t], myX, bestX, box.l);
+    for (const t of [0, rect.height]) consider([t], myY, bestY, box.t);
 
     const hitX = Math.abs(bestX.d) <= SNAP;
     const hitY = Math.abs(bestY.d) <= SNAP;
@@ -513,7 +554,7 @@ export class LiteOSStickers extends LiteElement {
       <div data-sticker data-id=${s.id} ?data-pinned=${s.pinned} ?data-on-top=${s.onTop}
         class="group pointer-events-auto absolute"
         style=${this.noteStyle(s)}>
-        <div class="note-glass flex h-full w-full flex-col overflow-hidden rounded-[10px] border border-black/10 px-3.5 pb-3.5 pt-2.5 shadow-window-focus"
+        <div class="note-glass flex h-full w-full flex-col overflow-hidden px-3.5 pb-3.5 pt-2.5"
           style=${`--note-bg:${swatch(s.color ?? "paper")}; color:var(--note-ink)`}>
           <div class="mb-1.5 flex shrink-0 items-center justify-between">
             <span class="flex items-center gap-1 text-[10px] font-medium uppercase tracking-wide text-black/35">
@@ -533,13 +574,13 @@ export class LiteOSStickers extends LiteElement {
               </button>
               ${this.confirmingDelete === s.id ? html`
                 <button type="button" data-delete=${s.id} aria-label="Confirm delete" title="Click again to delete"
-                  class="flex h-4 items-center justify-center rounded-chip bg-[oklch(0.62_0.2_22)] px-1.5 text-[9px] font-medium text-white hover:brightness-110">
-                  Delete?
+                  class="flex h-4 w-4 items-center justify-center rounded-chip bg-[oklch(0.6_0.21_22)] text-white hover:brightness-110">
+                  ${trashGlyph()}
                 </button>
               ` : html`
                 <button type="button" data-delete=${s.id} aria-label="Delete note" title="Delete"
                   class="flex h-4 w-4 items-center justify-center rounded-chip text-black/40 hover:bg-black/10 hover:text-black/80">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" class="h-2.5 w-2.5"><path d="M7 7l10 10M17 7L7 17" /></svg>
+                  ${trashGlyph()}
                 </button>
               `}
             </div>

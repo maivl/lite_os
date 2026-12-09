@@ -141,6 +141,20 @@ body {
    own box, so only empty desk is transparent. */
 #desktop { position: relative; flex: 1; min-height: 0; z-index: 1; overflow: hidden; pointer-events: none; }
 
+/* The dock floats over the wallpaper: slightly translucent, with the desk
+   blurred behind it so the blooms read as light rather than shapes. Backdrop
+   filter, not `filter` — the latter would blur the dock's own icons too. The
+   fill colour feeds both the background and the blur's fallback, so the bar
+   never goes fully transparent where backdrop-filter is unsupported. */
+.dock-bar {
+  background: color-mix(in oklab, var(--k-surface) 75%, transparent);
+  backdrop-filter: blur(18px) saturate(1.2);
+  -webkit-backdrop-filter: blur(18px) saturate(1.2);
+}
+@supports not (backdrop-filter: blur(18px)) {
+  .dock-bar { background: var(--k-surface); }
+}
+
 /* Desk: a neutral-to-blue base with several diffuse colour blooms. The
    gradients are large and soft, so they read as light in the room rather
    than as shapes; no element is needed beyond this one layer. */

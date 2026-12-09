@@ -178,7 +178,9 @@ export class LiteOSStickers extends MachineElement {
       return;
     }
 
-    if (target.isContentEditable || target.closest("button")) return;
+    // The filename is selectable text, not a drag handle; letting the drag start
+    // here would preventDefault and swallow the selection.
+    if (target.tagName === "TEXTAREA" || target.closest("button, [data-note-filename]")) return;
     if (s.pinned) return;
 
     const rect = el.getBoundingClientRect();
@@ -233,7 +235,7 @@ export class LiteOSStickers extends MachineElement {
     if (!editingId) return;
     // A press on the note's own controls is handled by click, not here.
     if (target.closest("[data-note-color], [data-note-ink], [data-pin], [data-top], [data-delete]")) return;
-    const body = this.elOf(editingId)?.querySelector<HTMLElement>("[data-note-text]");
+    const body = this.elOf(editingId)?.querySelector<HTMLTextAreaElement>("textarea[data-note-text]");
     if (body && body.contains(target)) return;
     if (body) this.saveNoteBody(editingId, body);
     this.machine.editSticker(null);
@@ -435,78 +437,57 @@ export class LiteOSStickers extends MachineElement {
    * Persist the editor's contents. The editor is the note's Markdown source, so
    * what it holds is exactly what to store.
    */
-  private saveNoteBody(id: string, body: HTMLElement): void {
-    this.machine.updateNote(id, { text: body.textContent ?? "" });
+  private saveNoteBody(id: string, body: HTMLTextAreaElement): void {
+    this.machine.updateNote(id, { text: body.value.replace(/\r\n?/g, "\n") });
     this.machine.touchGit(id);
   }
 
   private onBlur = (e: Event) => {
     const el = e.target as HTMLElement;
-    if (!el.isContentEditable) return;
+    if (el.tagName !== "TEXTAREA") return;
     const id = el.closest<HTMLElement>("[data-sticker]")?.dataset.id;
-    if (id) this.saveNoteBody(id, el);
+    if (id) this.saveNoteBody(id, el as HTMLTextAreaElement);
     this.machine.editSticker(null);
   };
 
+  // Escape leaves the editor; Enter is a normal newline — the field is a real
+  // textarea, so the saved value keeps every character of the Markdown source.
   private onKeyDown = (e: KeyboardEvent) => {
     const el = e.target as HTMLElement;
-    if (!el.isContentEditable) return;
+    if (el.tagName !== "TEXTAREA") return;
     if (e.key === "Escape") {
       e.preventDefault();
       el.blur();
-      return;
-    }
-    // Enter inserts a plain newline, not a <div>: the editor's textContent has to
-    // stay character-for-character equal to the note's Markdown source, which is
-    // what selection offsets and the saved text are measured against.
-    if (e.key === "Enter") {
-      e.preventDefault();
-      document.execCommand("insertText", false, "\n");
     }
   };
 
   private syncEditing() {
     const id = this.machine?.editingId;
     for (const el of this.querySelectorAll<HTMLElement>("[data-sticker]")) {
-      const note = el.querySelector<HTMLElement>("[data-note-text]");
-      if (!note) continue;
       const sticker = this.machine.stickers.find((s) => s.id === el.dataset.id);
       if (!sticker) continue;
       const editing = el.dataset.id === id;
       const text = sticker.text ?? "";
 
       if (editing) {
-        note.contentEditable = "true";
-        note.removeAttribute("data-rendered");
-        // Editing shows the raw Markdown source, always plain text.
-        note.classList.add("whitespace-pre-wrap", "font-mono", "text-[12px]");
-        // Never rewrite the body under the caret: an auto-sync pull (or any
-        // other re-render) while the user types would reset the cursor. The
-        // content is written back on blur, so it is only out of date until then.
-        const focused = note.contains(document.activeElement);
-        if (!focused && note.dataset.editing !== text) {
-          note.textContent = text;
-          note.dataset.editing = text;
-        }
+        const editor = el.querySelector<HTMLTextAreaElement>("textarea[data-note-text]");
+        if (!editor) continue;
+        // Never rewrite the field under the caret: an auto-sync pull while the
+        // user types would reset the cursor. The text is written back on blur.
+        if (editor !== document.activeElement && editor.value !== text) editor.value = text;
         if (this.editingStarted !== el.dataset.id) {
           this.editingStarted = el.dataset.id ?? null;
-          note.focus();
-          const range = document.createRange();
-          range.selectNodeContents(note);
-          range.collapse(false);
-          const sel = window.getSelection();
-          sel?.removeAllRanges();
-          sel?.addRange(range);
+          editor.focus();
+          editor.setSelectionRange(text.length, text.length);
         }
       } else {
-        note.contentEditable = "false";
-        note.classList.remove("whitespace-pre-wrap", "font-mono", "text-[12px]");
-        delete note.dataset.editing;
+        const view = el.querySelector<HTMLElement>("[data-note-rendered]");
+        if (!view) continue;
         if (this.editingStarted === el.dataset.id) this.editingStarted = null;
         // Idle notes render their Markdown source.
-        if (note.dataset.rendered !== text) {
-          note.innerHTML = renderMarkdown(text);
-          note.dataset.rendered = text;
+        if (view.dataset.rendered !== text) {
+          view.innerHTML = renderMarkdown(text);
+          view.dataset.rendered = text;
         }
       }
     }
@@ -556,11 +537,28 @@ export class LiteOSStickers extends MachineElement {
         style=${this.noteStyle(s)}>
         <div class="note-glass flex h-full w-full flex-col overflow-hidden px-3.5 pb-3.5 pt-2.5"
           style=${`--note-bg:${swatch(s.color ?? "paper")}; color:var(--note-ink)`}>
-          <div class="mb-1.5 flex shrink-0 items-center justify-between">
-            <span class="flex items-center gap-1 text-[10px] font-medium uppercase tracking-wide text-black/35">
+          <div class="mb-1.5 flex shrink-0 items-start gap-1">
+            <span class="flex items-center gap-1 pt-0.5 text-[10px] font-medium uppercase tracking-wide text-black/35">
               ${s.pinned ? pinGlyph("solid") : nothing}
             </span>
-            <div class="flex items-center gap-0.5 transition-opacity duration-120 ${editing ? "opacity-100" : "opacity-0 group-hover:opacity-100"}">
+            ${editing ? html`
+              <div class="flex min-w-0 flex-1 flex-wrap items-center gap-0.5 pt-0.5">
+                ${NOTE_COLORS.map((c) => html`
+                  <button type="button" data-note-color=${c.id} data-sticker-id=${s.id}
+                    aria-label=${`Paper ${c.label}`} title=${c.label}
+                    class="h-3 w-3 rounded-full border ${ (s.color ?? "paper") === c.id ? "border-black/60 ring-1 ring-black/30" : "border-black/15" }"
+                    style=${`background:${swatch(c.id)}`}></button>
+                `)}
+                <span class="mx-0.5 h-3 w-px shrink-0 bg-black/15" aria-hidden="true"></span>
+                ${NOTE_INKS.map((c) => html`
+                  <button type="button" data-note-ink=${c.id} data-sticker-id=${s.id}
+                    aria-label=${`Ink ${c.label}`} title=${c.label}
+                    class="h-3 w-3 rounded-full border ${ (s.ink ?? "ink") === c.id ? "border-black/60 ring-1 ring-black/30" : "border-black/15" }"
+                    style=${`background:${inkSwatch(c.id)}`}></button>
+                `)}
+              </div>
+            ` : nothing}
+            <div class="ml-auto flex shrink-0 items-center gap-0.5 pt-0.5 transition-opacity duration-120 ${editing ? "opacity-100" : "opacity-0 group-hover:opacity-100"}">
               <button type="button" data-top=${s.id}
                 aria-label=${s.onTop ? "Lower note behind windows" : "Bring note above windows"}
                 title=${s.onTop ? "Cancel top" : "Bring to top"}
@@ -586,36 +584,15 @@ export class LiteOSStickers extends MachineElement {
             </div>
           </div>
           ${editing ? html`
-            <div class="mb-2 shrink-0 rounded-md bg-black/5 px-2 py-1.5">
-              <div class="mb-1 flex items-center gap-1.5">
-                <span class="w-6 shrink-0 text-[9px] font-medium uppercase tracking-wide text-black/40">Paper</span>
-                <div class="flex flex-wrap items-center gap-1">
-                  ${NOTE_COLORS.map((c) => html`
-                    <button type="button" data-note-color=${c.id} data-sticker-id=${s.id}
-                      aria-label=${c.label} title=${c.label}
-                      class="h-3.5 w-3.5 rounded-full border ${ (s.color ?? "paper") === c.id ? "border-black/60 ring-1 ring-black/30" : "border-black/15" }"
-                      style=${`background:${swatch(c.id)}`}></button>
-                  `)}
-                </div>
-              </div>
-              <div class="flex items-center gap-1.5">
-                <span class="w-6 shrink-0 text-[9px] font-medium uppercase tracking-wide text-black/40">Ink</span>
-                <div class="flex flex-wrap items-center gap-1">
-                  ${NOTE_INKS.map((c) => html`
-                    <button type="button" data-note-ink=${c.id} data-sticker-id=${s.id}
-                      aria-label=${c.label} title=${c.label}
-                      class="h-3.5 w-3.5 rounded-full border ${ (s.ink ?? "ink") === c.id ? "border-black/60 ring-1 ring-black/30" : "border-black/15" }"
-                      style=${`background:${inkSwatch(c.id)}`}></button>
-                  `)}
-                </div>
-              </div>
-            </div>
-          ` : nothing}
-          <div data-note-text contenteditable=${editing ? "true" : "false"} spellcheck="false"
-            class="md-body min-h-0 flex-1 overflow-auto break-words text-[13px] leading-relaxed outline-none ${editing ? "whitespace-pre-wrap font-mono text-[12px]" : `pb-[14px] ${s.pinned ? "cursor-default" : "cursor-grab"}`}"></div>
+            <textarea data-note-text spellcheck="false" aria-label="Note text"
+              class="md-editor min-h-0 w-full flex-1 resize-none overflow-auto whitespace-pre-wrap break-words bg-transparent font-mono text-[12px] leading-relaxed text-inherit outline-none"></textarea>
+          ` : html`
+            <div data-note-rendered
+              class="md-body min-h-0 flex-1 overflow-auto break-words pb-[14px] text-[13px] leading-relaxed outline-none ${s.pinned ? "cursor-default" : "cursor-grab"}"></div>
+          `}
           ${editing ? nothing : html`
-            <div data-note-filename aria-hidden="true"
-              class="pointer-events-none absolute bottom-1 left-3.5 max-w-[calc(100%-2.5rem)] truncate font-mono text-[9px] text-black/35 opacity-0 transition-opacity duration-120 group-hover:opacity-100">
+            <div data-note-filename title="Click to select, drag to pick characters"
+              class="absolute bottom-1 left-3.5 max-w-[calc(100%-2.5rem)] select-text truncate font-mono text-[9px] text-black/35 opacity-0 transition-opacity duration-120 group-hover:opacity-100 group-focus-within:opacity-100">
               ${noteFilename(s.id)}
             </div>
           `}

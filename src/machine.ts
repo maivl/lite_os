@@ -109,6 +109,8 @@ export class Machine extends EventTarget {
   private _bootProgress = 0;
   private _bootLogs: string[] = [];
   private _winState: WinState = "maximized";
+  /** What "show desktop" hid, so a second press can put it back. */
+  private _peekSaved: { win: WinState; files: boolean } | null = null;
   private _theme: Theme = resolveTheme();
   private _tabs: Tab[] = [{ id: CONSOLE_ID, kind: "console", title: "Console", pending: false }];
   private _activeId = CONSOLE_ID;
@@ -176,6 +178,8 @@ export class Machine extends EventTarget {
 
   get showWindow() { return this._winState !== "minimized" && this._winState !== "closed"; }
   get taskActive() { return this._winState !== "closed" && this._winState !== "minimized"; }
+  /** True while the desk is bare and a second "show desktop" would restore it. */
+  get desktopPeeked() { return this._peekSaved !== null; }
 
   private changed() { this.dispatchEvent(new Event("change")); }
   private emit<T>(type: string, detail: T) { this.dispatchEvent(new CustomEvent(type, { detail })); }
@@ -316,6 +320,7 @@ export class Machine extends EventTarget {
     this._tabs = [...this._tabs, { id, kind: "pty", title: `Terminal ${this._tabs.length}`, pending: true }];
     this._activeId = id;
     if (this._winState === "minimized" || this._winState === "closed") this._winState = "maximized";
+    this._peekSaved = null;
     this.changed();
     return id;
   }
@@ -372,8 +377,32 @@ export class Machine extends EventTarget {
     this.changed();
   }
   toggleTask(): void {
+    this._peekSaved = null;
     if (this._winState === "closed") { location.reload(); return; }
     this._winState = this._winState === "minimized" ? "maximized" : "minimized";
+    this.changed();
+  }
+  /**
+   * Show the bare desk: hide the terminal and the file window, remembering what
+   * was up so the same button brings it all back. Only the parts that were
+   * visible are restored — a closed terminal stays closed.
+   */
+  showDesktop(): void {
+    if (this._peekSaved) {
+      this._winState = this._peekSaved.win;
+      this._filesOpen = this._peekSaved.files;
+      this._peekSaved = null;
+      this.changed();
+      return;
+    }
+    const win = this._winState;
+    const files = this._filesOpen;
+    if (win === "minimized" || win === "closed") {
+      if (!files) return;
+    }
+    this._peekSaved = { win, files };
+    if (win !== "closed") this._winState = "minimized";
+    this._filesOpen = false;
     this.changed();
   }
   closeMachine(): void {
@@ -768,6 +797,7 @@ export class Machine extends EventTarget {
   // ── files ─────────────────────────────────────────────────
   toggleFiles(): void {
     this._filesOpen = !this._filesOpen;
+    if (this._filesOpen) this._peekSaved = null;
     if (this._filesOpen && this._filesEntries.length === 0) void this.filesRefresh();
     this.changed();
   }

@@ -74,10 +74,16 @@ export class LiteOSDock extends MachineElement {
     const btn = (e.target as HTMLElement).closest<HTMLElement>("[data-action]");
     if (!btn) return;
     const m = this.machine;
-    if (btn.dataset.action === "apps") this.openApps(btn);
+    // The launcher is a toggle: pressing it while it is open closes it, the
+    // same way the task and network buttons toggle their panels.
+    if (btn.dataset.action === "apps") {
+      if (this.menu?.app) this.closeMenu();
+      else this.openApps(btn);
+    }
     else if (btn.dataset.action === "task") m.toggleTask();
     else if (btn.dataset.action === "network") m.toggleSettings();
     else if (btn.dataset.action === "stickers") m.newNote();
+    else if (btn.dataset.action === "peek") m.showDesktop();
   };
 
   /** The application launcher: the desktop's app entries live here. */
@@ -159,7 +165,12 @@ export class LiteOSDock extends MachineElement {
 
   private onDismiss = (e: PointerEvent) => {
     if (!this.menu) return;
-    if ((e.target as HTMLElement).closest("[data-menu-root]")) return;
+    const target = e.target as HTMLElement;
+    if (target.closest("[data-menu-root]")) return;
+    // The launcher button toggles its own menu; dismissing it here would close
+    // the panel on pointerdown and then the click would reopen it, so pressing
+    // the button a second time could never close.
+    if (this.menu.app && target.closest('[data-action="apps"]')) return;
     this.closeMenu();
   };
 
@@ -220,7 +231,7 @@ export class LiteOSDock extends MachineElement {
     const alert = ts === "needs-login" || ts === "needs-approval" || !!m.netDown;
 
     return html`
-      <div class="relative z-[100] shrink-0 border-t border-line bg-surface">
+      <div class="dock-bar relative z-[100] shrink-0 border-t border-line bg-surface">
         <div class="mx-auto flex h-dock max-w-[1180px] items-center gap-1 px-3">
           <lion-button data-action="apps" aria-label="Applications" title="Applications"
             aria-expanded=${this.menu?.app ? "true" : "false"}
@@ -263,8 +274,9 @@ export class LiteOSDock extends MachineElement {
             </span>
           </lion-button>
 
-          <lion-button aria-label="Show desktop" title="Show desktop"
-            class="hidden h-9 w-9 items-center justify-center rounded-control text-muted transition-colors duration-120 hover:bg-raised hover:text-ink md:flex">
+          <lion-button data-action="peek" aria-label="Show desktop" title="Show desktop"
+            aria-pressed=${this.machine.desktopPeeked ? "true" : "false"}
+            class="hidden h-9 w-9 items-center justify-center rounded-control transition-colors duration-120 md:flex ${this.machine.desktopPeeked ? "bg-raised text-ink" : "text-muted hover:bg-raised hover:text-ink"}">
             ${peekGlyph()}
           </lion-button>
         </div>

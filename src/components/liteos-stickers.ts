@@ -403,6 +403,7 @@ export class LiteOSStickers extends MachineElement {
       const id = top.dataset.top;
       if (id) {
         const s = this.machine.stickers.find((x) => x.id === id);
+        if (s?.pinned) return;
         // Dropping a note back behind the windows should not leave a caret on
         // it that the user can no longer see or reach.
         if (s?.onTop && this.machine.editingId === id) this.machine.editSticker(null);
@@ -571,10 +572,10 @@ export class LiteOSStickers extends MachineElement {
               </div>
             ` : nothing}
             <div class="ml-auto flex shrink-0 items-center gap-0.5 transition-opacity duration-120 ${editing ? "opacity-100" : "opacity-0 group-hover:opacity-100"}">
-              <button type="button" data-top=${s.id}
+              <button type="button" data-top=${s.id} ?disabled=${s.pinned}
                 aria-label=${s.onTop ? "Lower note behind windows" : "Bring note above windows"}
-                title=${s.onTop ? "Cancel top" : "Bring to top"}
-                class="flex h-4 w-4 items-center justify-center rounded-chip ${s.onTop ? "text-black/70" : "text-black/40"} hover:bg-black/10 hover:text-black/80">
+                title=${s.pinned ? "Pinned" : s.onTop ? "Cancel top" : "Bring to top"}
+                class="flex h-4 w-4 items-center justify-center rounded-chip ${s.onTop ? "text-black/70" : "text-black/40"} hover:bg-black/10 hover:text-black/80 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-black/40">
                 ${topGlyph(!!s.onTop)}
               </button>
               <button type="button" data-pin=${s.id}
@@ -582,14 +583,15 @@ export class LiteOSStickers extends MachineElement {
                 class="flex h-4 w-4 items-center justify-center rounded-chip ${s.pinned ? "text-black/70" : "text-black/40"} hover:bg-black/10 hover:text-black/80">
                 ${pinGlyph(s.pinned ? "solid" : "line")}
               </button>
-              ${s.pinned ? nothing : this.confirmingDelete === s.id ? html`
+              ${this.confirmingDelete === s.id ? html`
                 <button type="button" data-delete=${s.id} aria-label="Confirm delete" title="Click again to delete"
                   class="flex h-4 w-4 items-center justify-center rounded-chip bg-[oklch(0.6_0.21_22)] text-white hover:brightness-110">
                   ${trashGlyph()}
                 </button>
               ` : html`
-                <button type="button" data-delete=${s.id} aria-label="Delete note" title="Delete"
-                  class="flex h-4 w-4 items-center justify-center rounded-chip text-black/40 hover:bg-black/10 hover:text-black/80">
+                <button type="button" data-delete=${s.id} ?disabled=${s.pinned}
+                  aria-label="Delete note" title=${s.pinned ? "Pinned" : "Delete"}
+                  class="flex h-4 w-4 items-center justify-center rounded-chip text-black/40 hover:bg-black/10 hover:text-black/80 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-black/40">
                   ${trashGlyph()}
                 </button>
               `}
@@ -608,12 +610,10 @@ export class LiteOSStickers extends MachineElement {
               ${noteFilename(s.id)}
             </div>
           `}
-          ${s.pinned ? nothing : html`
-            <span data-resize aria-label="Resize note" title="Resize"
-              class="absolute bottom-0 right-0 h-4 w-4 cursor-nwse-resize opacity-0 transition-opacity duration-120 group-hover:opacity-100">
-              <svg viewBox="0 0 16 16" class="h-4 w-4 text-black/25" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M5 13L13 5M9 13l4-4" /></svg>
-            </span>
-          `}
+          <span data-resize aria-label="Resize note" title=${s.pinned ? "Pinned" : "Resize"}
+            class="absolute bottom-0 right-0 h-4 w-4 transition-opacity duration-120 ${s.pinned ? "cursor-not-allowed opacity-30" : "cursor-nwse-resize opacity-0 group-hover:opacity-100"}">
+            <svg viewBox="0 0 16 16" class="h-4 w-4 text-black/25" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M5 13L13 5M9 13l4-4" /></svg>
+          </span>
         </div>
       </div>
     `;

@@ -59,8 +59,8 @@ export class LiteOSNoteGit extends LiteElement {
     const el = e.target as HTMLInputElement;
     const key = el.dataset.field;
     if (!key) return;
-    if (key === "autoCommit") {
-      this.machine.updateGit({ autoCommit: el.checked });
+    if (key === "autoCommit" || key === "autoSync") {
+      this.machine.updateGit({ [key]: el.checked } as never);
       return;
     }
     this.machine.updateGit({ [key]: el.value } as never);
@@ -83,7 +83,7 @@ export class LiteOSNoteGit extends LiteElement {
         <div class="absolute inset-0 bg-scrim" data-action="close" aria-hidden="true"></div>
 
         <div role="dialog" aria-modal="true" aria-label="Notes git"
-          class="animate-popover-in absolute left-1/2 top-1/2 flex max-h-[calc(100%-var(--k-dock-h)-40px)] w-[380px] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-panel border border-line bg-surface shadow-popup">
+          class="animate-popover-in absolute bottom-[calc(var(--k-dock-h)+12px)] right-4 flex w-[380px] max-h-[calc(100%-var(--k-dock-h)-28px)] flex-col overflow-hidden rounded-panel border border-line bg-surface shadow-popup sm:right-6">
 
           <div class="flex shrink-0 items-center gap-2 border-b border-line pl-4 pr-2.5 py-2.5">
             <span class="text-muted [&_svg]:h-4 [&_svg]:w-4">${gitGlyph()}</span>
@@ -96,19 +96,32 @@ export class LiteOSNoteGit extends LiteElement {
 
           <div class="u-scrollbar min-h-0 flex-1 overflow-y-auto px-4 py-3.5">
             <div class="flex flex-col gap-2.5">
-              ${field("repoPath", "Storage location", "/root/notes", true)}
+              ${field("repoPath", "Storage location", "/home/user/notes", true)}
               ${field("subdir", "Subfolder", "notes", true)}
               ${field("branch", "Branch", "main", true)}
-              <div class="grid grid-cols-2 gap-2.5">
-                ${field("userName", "git user.name", "liteos-notes")}
-                ${field("userEmail", "git user.email", "notes@liteos.local")}
-              </div>
 
               <label class="mt-1 flex items-center gap-2">
                 <input type="checkbox" .checked=${g.autoCommit} data-field="autoCommit"
                   class="h-3.5 w-3.5 rounded border-line accent-[var(--k-accent)]" />
                 <span class="text-[12px] text-ink">Commit each save automatically</span>
               </label>
+
+              <label class="flex items-center gap-2">
+                <input type="checkbox" .checked=${g.autoSync} data-field="autoSync"
+                  class="h-3.5 w-3.5 rounded border-line accent-[var(--k-accent)]" />
+                <span class="text-[12px] text-ink">Auto-sync edits to <span class="font-mono">.md</span> files</span>
+              </label>
+
+              <div class="rounded-control border border-line bg-sunken px-2.5 py-2">
+                <div class="flex items-center gap-1.5">
+                  <span class="h-1.5 w-1.5 shrink-0 rounded-full" style=${`background:${m.gitWatching ? "oklch(0.62 0.16 150)" : "oklch(0.7 0 0)"}`}></span>
+                  <span class="text-[11px] font-medium text-ink">${m.gitWatching ? "Watching for changes" : "Not watching"}</span>
+                </div>
+                <div class="mt-1 truncate font-mono text-[10px] text-subtle">${m.git.repoPath.trim() || "no repo configured"}${m.git.subdir ? `/${m.git.subdir}` : ""}</div>
+                <div class="mt-0.5 text-[10px] leading-relaxed text-subtle">
+                  Edits made to <span class="font-mono">.md</span> files in the guest appear on the desk within a few seconds. New files become new notes.
+                </div>
+              </div>
 
               <div class="mt-1 flex items-center gap-2">
                 <lion-button data-action="sync" ?disabled=${m.gitBusy}

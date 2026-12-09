@@ -7,6 +7,7 @@ import "./components/liteos-dock";
 import "./components/liteos-settings";
 import "./components/liteos-note-git";
 import "./components/liteos-boot";
+import { DeskWallpaper } from "./components/desk-wallpaper";
 
 /**
  * The app shell. It owns one Machine for the page's lifetime and hands it to
@@ -42,7 +43,7 @@ export function App() {
 
   return (
     <div id="app" class="text-ink">
-      <div class="kde-wallpaper" />
+      <DeskWallpaper />
       <div id="desktop">
         <liteos-terminal machine={machine}></liteos-terminal>
       </div>

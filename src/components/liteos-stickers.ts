@@ -14,7 +14,8 @@ import {
   type NoteInk,
   type Sticker,
 } from "../stickers";
-import { pinGlyph, topGlyph, gitGlyph } from "./sticker-icons";
+import { pinGlyph, topGlyph } from "./sticker-icons";
+import { noteFilename } from "../git-settings";
 import { renderMarkdown } from "../markdown";
 
 const NOTE_BG: Record<NoteColor, string> = {
@@ -86,6 +87,8 @@ export class LiteOSStickers extends LiteElement {
     top: number;
   } | null = null;
   private editingStarted: string | null = null;
+  /** Note id whose delete is awaiting a second click to confirm. */
+  private confirmingDelete: string | null = null;
 
   connectedCallback() {
     super.connectedCallback();
@@ -142,7 +145,7 @@ export class LiteOSStickers extends LiteElement {
     // Keep focus on the note body when a control is pressed, so the editor
     // does not blur and unmount the control before its click lands. The actual
     // action runs in onClick, which keyboard activation also fires.
-    if (target.closest("[data-note-color], [data-note-ink], [data-pin], [data-top], [data-delete], [data-git]")) {
+    if (target.closest("[data-note-color], [data-note-ink], [data-pin], [data-top], [data-delete]")) {
       e.preventDefault();
       return;
     }
@@ -181,11 +184,18 @@ export class LiteOSStickers extends LiteElement {
 
   /** End the current edit when the press lands outside the edited note. */
   private onWindowPointerDown = (e: PointerEvent) => {
+    const target = e.target as HTMLElement;
+    // An armed delete only survives a press on its own button; pressing
+    // anywhere else disarms it.
+    if (this.confirmingDelete && !target.closest(`[data-delete="${this.confirmingDelete}"]`)) {
+      this.confirmingDelete = null;
+      this.requestUpdate();
+    }
+
     const editingId = this.machine?.editingId;
     if (!editingId) return;
-    const target = e.target as HTMLElement;
     // A press on the note's own controls is handled by click, not here.
-    if (target.closest("[data-note-color], [data-note-ink], [data-pin], [data-top], [data-delete], [data-git]")) return;
+    if (target.closest("[data-note-color], [data-note-ink], [data-pin], [data-top], [data-delete]")) return;
     const body = this.elOf(editingId)?.querySelector<HTMLElement>("[data-note-text]");
     if (body && body.contains(target)) return;
     if (body) this.saveNoteBody(editingId, body);
@@ -339,11 +349,6 @@ export class LiteOSStickers extends LiteElement {
       if (id && ink) this.machine.updateNote(id, { ink });
       return;
     }
-    const git = target.closest<HTMLElement>("[data-git]");
-    if (git) {
-      this.machine.toggleNoteGit();
-      return;
-    }
     const top = target.closest<HTMLElement>("[data-top]");
     if (top) {
       const id = top.dataset.top;
@@ -363,7 +368,24 @@ export class LiteOSStickers extends LiteElement {
     }
     const del = target.closest<HTMLElement>("[data-delete]");
     if (del) {
-      if (del.dataset.delete) this.machine.removeSticker(del.dataset.delete);
+      const id = del.dataset.delete;
+      if (!id) return;
+      if (this.confirmingDelete === id) {
+        // Second click confirms: drop the note and its file.
+        this.confirmingDelete = null;
+        this.machine.removeSticker(id);
+        this.requestUpdate();
+      } else {
+        // First click only arms the button; clicking anything else cancels.
+        this.confirmingDelete = id;
+        window.setTimeout(() => {
+          if (this.confirmingDelete === id) {
+            this.confirmingDelete = null;
+            this.requestUpdate();
+          }
+        }, 5000);
+        this.requestUpdate();
+      }
       return;
     }
   };
@@ -417,7 +439,11 @@ export class LiteOSStickers extends LiteElement {
         note.removeAttribute("data-rendered");
         // Editing shows the raw Markdown source, always plain text.
         note.classList.add("whitespace-pre-wrap", "font-mono", "text-[12px]");
-        if (note.dataset.editing !== text) {
+        // Never rewrite the body under the caret: an auto-sync pull (or any
+        // other re-render) while the user types would reset the cursor. The
+        // content is written back on blur, so it is only out of date until then.
+        const focused = note.contains(document.activeElement);
+        if (!focused && note.dataset.editing !== text) {
           note.textContent = text;
           note.dataset.editing = text;
         }
@@ -500,19 +526,22 @@ export class LiteOSStickers extends LiteElement {
                 class="flex h-4 w-4 items-center justify-center rounded-chip ${s.onTop ? "text-black/70" : "text-black/40"} hover:bg-black/10 hover:text-black/80">
                 ${topGlyph(!!s.onTop)}
               </button>
-              <button type="button" data-git aria-label="Note git settings" title="Git sync of notes"
-                class="flex h-4 w-4 items-center justify-center rounded-chip text-black/40 hover:bg-black/10 hover:text-black/80">
-                ${gitGlyph()}
-              </button>
               <button type="button" data-pin=${s.id}
                 aria-label=${s.pinned ? "Unpin note" : "Pin note"} title=${s.pinned ? "Unpin" : "Pin in place"}
                 class="flex h-4 w-4 items-center justify-center rounded-chip ${s.pinned ? "text-black/70" : "text-black/40"} hover:bg-black/10 hover:text-black/80">
                 ${pinGlyph(s.pinned ? "solid" : "line")}
               </button>
-              <button type="button" data-delete=${s.id} aria-label="Delete note" title="Delete"
-                class="flex h-4 w-4 items-center justify-center rounded-chip text-black/40 hover:bg-black/10 hover:text-black/80">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" class="h-2.5 w-2.5"><path d="M7 7l10 10M17 7L7 17" /></svg>
-              </button>
+              ${this.confirmingDelete === s.id ? html`
+                <button type="button" data-delete=${s.id} aria-label="Confirm delete" title="Click again to delete"
+                  class="flex h-4 items-center justify-center rounded-chip bg-[oklch(0.62_0.2_22)] px-1.5 text-[9px] font-medium text-white hover:brightness-110">
+                  Delete?
+                </button>
+              ` : html`
+                <button type="button" data-delete=${s.id} aria-label="Delete note" title="Delete"
+                  class="flex h-4 w-4 items-center justify-center rounded-chip text-black/40 hover:bg-black/10 hover:text-black/80">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" class="h-2.5 w-2.5"><path d="M7 7l10 10M17 7L7 17" /></svg>
+                </button>
+              `}
             </div>
           </div>
           ${editing ? html`
@@ -542,7 +571,13 @@ export class LiteOSStickers extends LiteElement {
             </div>
           ` : nothing}
           <div data-note-text contenteditable=${editing ? "true" : "false"} spellcheck="false"
-            class="md-body min-h-0 flex-1 overflow-auto break-words text-[13px] leading-relaxed outline-none ${editing ? "whitespace-pre-wrap font-mono text-[12px]" : s.pinned ? "cursor-default" : "cursor-grab"}"></div>
+            class="md-body min-h-0 flex-1 overflow-auto break-words text-[13px] leading-relaxed outline-none ${editing ? "whitespace-pre-wrap font-mono text-[12px]" : `pb-[14px] ${s.pinned ? "cursor-default" : "cursor-grab"}`}"></div>
+          ${editing ? nothing : html`
+            <div data-note-filename aria-hidden="true"
+              class="pointer-events-none absolute bottom-1 left-3.5 max-w-[calc(100%-2.5rem)] truncate font-mono text-[9px] text-black/35 opacity-0 transition-opacity duration-120 group-hover:opacity-100">
+              ${noteFilename(s.id)}
+            </div>
+          `}
           <span data-resize aria-label="Resize note" title="Resize"
             class="absolute bottom-0 right-0 h-4 w-4 cursor-nwse-resize ${s.pinned ? "" : "opacity-0 group-hover:opacity-100"} transition-opacity duration-120">
             <svg viewBox="0 0 16 16" class="h-4 w-4 text-black/25" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M5 13L13 5M9 13l4-4" /></svg>

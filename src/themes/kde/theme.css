@@ -4,7 +4,8 @@
 
 /* ── Tokens ───────────────────────────────────────────────
    Paper UI: zinc greys, white sheets, 1px hairlines, one near-black
-   accent. No gradients on the desk, no colour besides the status tones.
+   accent. The desk carries a few soft colour washes (blue-led) so it reads
+   as atmosphere rather than flat fill; everything above it stays neutral.
    Elevation is small and black-alpha only; a surface is a border first,
    a shadow second.
 */
@@ -20,10 +21,18 @@
 
   --k-ease: cubic-bezier(0.4, 0, 0.2, 1);
 
-  /* Desk: flat zinc-50. No falloff, no tint. */
-  --k-desk-top: oklch(0.985 0 0);
-  --k-desk-base: oklch(0.985 0 0);
-  --k-desk-bottom: oklch(0.985 0 0);
+  /* Desk: mostly-neutral wash with a blue-led set of diffuse blooms. Kept in
+     CSS variables so the dark theme can dial the same shapes down. */
+  --k-desk-top: oklch(0.985 0.004 250);
+  --k-desk-base: oklch(0.98 0.006 250);
+  --k-desk-bottom: oklch(0.975 0.008 250);
+
+  /* Desk blooms: sky blue primary, with lilac / mint / rose accents. */
+  --k-desk-bloom-1: oklch(0.87 0.09 245 / 0.45);
+  --k-desk-bloom-2: oklch(0.9 0.07 230 / 0.42);
+  --k-desk-bloom-3: oklch(0.89 0.07 285 / 0.28);
+  --k-desk-bloom-4: oklch(0.92 0.055 190 / 0.26);
+  --k-desk-bloom-5: oklch(0.93 0.06 330 / 0.18);
 
   --k-canvas: oklch(0.985 0 0);
   --k-canvas-deep: oklch(0.96 0 0);
@@ -61,9 +70,16 @@
 }
 
 :root[data-theme="dark"] {
-  --k-desk-top: oklch(0.16 0 0);
-  --k-desk-base: oklch(0.16 0 0);
-  --k-desk-bottom: oklch(0.16 0 0);
+  --k-desk-top: oklch(0.17 0.012 255);
+  --k-desk-base: oklch(0.16 0.014 255);
+  --k-desk-bottom: oklch(0.15 0.016 255);
+
+  /* Same blooms, lower lightness and alpha so the dark desk stays dark. */
+  --k-desk-bloom-1: oklch(0.4 0.11 250 / 0.5);
+  --k-desk-bloom-2: oklch(0.36 0.09 232 / 0.45);
+  --k-desk-bloom-3: oklch(0.34 0.09 285 / 0.32);
+  --k-desk-bloom-4: oklch(0.38 0.07 195 / 0.28);
+  --k-desk-bloom-5: oklch(0.34 0.08 330 / 0.2);
 
   --k-canvas: oklch(0.16 0 0);
   --k-canvas-deep: oklch(0.12 0 0);
@@ -120,10 +136,32 @@ body {
    own box, so only empty desk is transparent. */
 #desktop { position: relative; flex: 1; min-height: 0; z-index: 1; overflow: hidden; pointer-events: none; }
 
-/* Desk: one flat tone. */
+/* Desk: a neutral-to-blue base with several diffuse colour blooms. The
+   gradients are large and soft, so they read as light in the room rather
+   than as shapes; no element is needed beyond this one layer. */
 .kde-wallpaper {
   position: absolute; inset: 0; z-index: 0;
-  background: var(--k-desk-base);
+  background:
+    radial-gradient(60% 55% at 16% 8%, var(--k-desk-bloom-1), transparent 70%),
+    radial-gradient(55% 50% at 82% 10%, var(--k-desk-bloom-3), transparent 72%),
+    radial-gradient(64% 58% at 88% 82%, var(--k-desk-bloom-2), transparent 74%),
+    radial-gradient(60% 55% at 8% 88%, var(--k-desk-bloom-4), transparent 72%),
+    radial-gradient(46% 40% at 50% 52%, var(--k-desk-bloom-5), transparent 70%),
+    linear-gradient(to bottom, var(--k-desk-top), var(--k-desk-base) 45%, var(--k-desk-bottom));
+}
+
+/* Double-slit fringes drawn on a small canvas and scaled up by the browser,
+   which does the blurring for us; see src/desk-interference.ts. */
+.kde-interference {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  display: block; pointer-events: none;
+  mix-blend-mode: multiply;
+  opacity: 0.9;
+}
+
+:root[data-theme="dark"] .kde-interference {
+  mix-blend-mode: screen;
+  opacity: 0.75;
 }
 
 /* xterm owns its inner DOM. The padding lives on .xterm itself, not on its
@@ -233,7 +271,7 @@ lion-radio lion-validation-feedback { display: none; }
 /* Frosted paper. Real translucency comes from backdrop-filter, not opacity:
    `opacity: .9` on the note faded its text too, which read as "not applied". */
 .note-glass {
-  background: color-mix(in oklab, var(--note-bg) 82%, transparent);
+  background: color-mix(in oklab, var(--note-bg) 60%, transparent);
   backdrop-filter: blur(6px) saturate(1.05);
   -webkit-backdrop-filter: blur(6px) saturate(1.05);
 }

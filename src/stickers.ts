@@ -53,6 +53,8 @@ export interface Sticker {
   /** Size in CSS px. */
   w?: number;
   h?: number;
+  /** Real .md filename, when it cannot be derived from the id (e.g. has spaces). */
+  file?: string;
 }
 
 const STORE_KEY = "liteos.stickers";
@@ -111,6 +113,7 @@ function normalize(raw: unknown): Sticker | null {
     onTop: s.onTop === true,
     w: clampNum(s.w, NOTE_MIN_W, NOTE_MAX_W, NOTE_DEFAULT_W),
     h: clampNum(s.h, NOTE_MIN_H, NOTE_MAX_H, NOTE_DEFAULT_H),
+    file: typeof s.file === "string" && s.file ? s.file : undefined,
   };
 }
 

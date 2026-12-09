@@ -9,7 +9,7 @@
  */
 
 export interface GitSettings {
-  /** Absolute path inside the guest, e.g. /root/notes. Empty = disabled. */
+  /** Absolute path inside the guest, e.g. /home/user/notes. Empty = disabled. */
   repoPath: string;
   /** Branch to commit on. */
   branch: string;
@@ -17,9 +17,8 @@ export interface GitSettings {
   subdir: string;
   /** Commit each time a note is saved. */
   autoCommit: boolean;
-  /** git user.name / user.email used for commits. */
-  userName: string;
-  userEmail: string;
+  /** Watch the repo and pull manual .md edits back onto the desk. */
+  autoSync: boolean;
 }
 
 const KEY = "liteos.git";
@@ -29,8 +28,7 @@ export const DEFAULT_GIT: GitSettings = {
   branch: "main",
   subdir: "",
   autoCommit: true,
-  userName: "liteos-notes",
-  userEmail: "notes@liteos.local",
+  autoSync: true,
 };
 
 export function loadGitSettings(): GitSettings {
@@ -43,8 +41,7 @@ export function loadGitSettings(): GitSettings {
       branch: typeof o.branch === "string" && o.branch ? o.branch : DEFAULT_GIT.branch,
       subdir: typeof o.subdir === "string" ? o.subdir : DEFAULT_GIT.subdir,
       autoCommit: o.autoCommit === true,
-      userName: typeof o.userName === "string" && o.userName ? o.userName : DEFAULT_GIT.userName,
-      userEmail: typeof o.userEmail === "string" && o.userEmail ? o.userEmail : DEFAULT_GIT.userEmail,
+      autoSync: o.autoSync !== false,
     };
   } catch {
     return { ...DEFAULT_GIT };

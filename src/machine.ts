@@ -99,7 +99,9 @@ export class Machine extends EventTarget {
   private _gitBusy = false;
   private _gitLog: string[] = [];
   private _noteGitOpen = false;
-
+  private gitWatch: ReturnType<typeof setInterval> | null = null;
+  /** Last seen repo signature; a change here means someone edited a .md file. */
+  private gitSignature = "";
   private worker: Worker | null = null;
   private attached = new Set<string>();
   private execPending = new Map<string, { resolve: (r: ExecReply) => void; reject: (e: Error) => void }>();
@@ -127,6 +129,8 @@ export class Machine extends EventTarget {
   get gitBusy() { return this._gitBusy; }
   get gitLog() { return this._gitLog; }
   get noteGitOpen() { return this._noteGitOpen; }
+  /** True while the repo watcher is running (autoSync on, repo configured). */
+  get gitWatching() { return this.gitWatch !== null; }
 
   get showWindow() { return this._winState !== "minimized" && this._winState !== "closed"; }
   get taskActive() { return this._winState !== "closed" && this._winState !== "minimized"; }
@@ -149,6 +153,7 @@ export class Machine extends EventTarget {
       this._bootStatus = "Ready";
       this._phase = "ready";
       this.log("Ready.");
+      this.syncGitWatch();
     };
 
     worker.addEventListener("message", (e: MessageEvent) => {
@@ -248,6 +253,7 @@ export class Machine extends EventTarget {
   dispose(): void {
     this.disposed = true;
     if (this.bootTimeout) clearTimeout(this.bootTimeout);
+    if (this.gitWatch) { clearInterval(this.gitWatch); this.gitWatch = null; }
     this.stopTsPoll();
     this.worker?.terminate();
     this.worker = null;
@@ -450,6 +456,7 @@ export class Machine extends EventTarget {
   updateGit(patch: Partial<GitSettings>): void {
     this._git = { ...this._git, ...patch };
     saveGitSettings(this._git);
+    this.syncGitWatch();
     this.changed();
   }
 
@@ -458,11 +465,17 @@ export class Machine extends EventTarget {
     this.changed();
   }
 
+  /** A note's .md filename: the stored one, else derived from the id. */
+  private fileFor(id: string): string {
+    return this._stickers.find((s) => s.id === id)?.file ?? noteFilename(id);
+  }
+
   /** Absolute path for a note's markdown file inside the configured repo. */
   private notePath(id: string): string {
     const repo = this._git.repoPath.replace(/\/+$/, "");
     const sub = this._git.subdir.replace(/^\/+|\/+$/g, "");
-    return sub ? `${repo}/${sub}/${noteFilename(id)}` : `${repo}/${noteFilename(id)}`;
+    const name = this.fileFor(id);
+    return sub ? `${repo}/${sub}/${name}` : `${repo}/${name}`;
   }
 
   /**
@@ -479,7 +492,7 @@ export class Machine extends EventTarget {
     if (r.exitCode !== 0) fail("mkdir", r);
     r = await this.exec(`cd '${repo}' && (git rev-parse --is-inside-work-tree >/dev/null 2>&1 || git init -q)`, { timeout: 20000 });
     if (r.exitCode !== 0) fail("git init", r);
-    r = await this.exec(`cd '${repo}' && git config user.name '${g.userName.replace(/'/g, "")}' && git config user.email '${g.userEmail.replace(/'/g, "")}'`, { timeout: 15000 });
+    r = await this.exec(`cd '${repo}' && git config user.name 'liteos' && git config user.email 'notes@liteos.local'`, { timeout: 15000 });
     if (r.exitCode !== 0) fail("git config", r);
     r = await this.exec(`cd '${repo}' && git rev-parse --verify '${g.branch}' >/dev/null 2>&1 || git checkout -q -b '${g.branch}'`, { timeout: 15000 });
     if (r.exitCode !== 0) fail("checkout", r);
@@ -552,10 +565,8 @@ export class Machine extends EventTarget {
     this.changed();
     try {
       this.gitLogLine(`Pulling notes ← ${repo}`);
-      const dir = this._git.subdir ? `${repo}/${this._git.subdir}` : repo;
-      const res = await this.exec(`cd '${dir}' && for f in *.md; do [ -e "$f" ] || continue; echo "===FILE:$f==="; cat "$f"; echo; done`, { timeout: 20000 });
-      this.mergePulled(res.stdout);
-      this.gitLogLine("Done.");
+      const changed = await this.pullIntoDesk();
+      this.gitLogLine(changed ? `Synced ${changed} note(s).` : "Already up to date.");
     } catch (err) {
       this.gitLogLine(`Error: ${(err as Error).message}`);
     } finally {
@@ -564,16 +575,143 @@ export class Machine extends EventTarget {
     }
   }
 
-  /** Turn a concatenated file dump into notes, matching existing ones by filename. */
-  private mergePulled(dump: string): void {
+  /** Directory the .md files live in, in the guest. */
+  private gitDir(): string {
+    const repo = this._git.repoPath.trim().replace(/\/+$/, "");
+    const sub = this._git.subdir.replace(/^\/+|\/+$/g, "");
+    return sub ? `${repo}/${sub}` : repo;
+  }
+
+  /**
+   * Read every .md file in the repo and reconcile it with the desk.
+   *
+   * A file whose note already exists updates that note's text; a file with no
+   * matching note becomes a new sticker, so hand-written .md files appear on the
+   * desk on their own. Returns how many notes actually changed.
+   */
+  private async pullIntoDesk(): Promise<number> {
+    const dir = this.gitDir();
+    const res = await this.exec(
+      `cd '${dir}' && for f in *.md; do [ -e "$f" ] || continue; echo "===FILE:$f==="; cat "$f"; echo; done`,
+      { timeout: 20000 },
+    );
+    return this.mergePulled(res.stdout);
+  }
+
+  /** Reconcile a concatenated file dump with the desk; see pullIntoDesk. */
+  private mergePulled(dump: string): number {
     const chunks = dump.split(/^===FILE:(.+?)===$/m).slice(1);
     const byFile = new Map<string, string>();
-    for (let i = 0; i + 1 < chunks.length; i += 2) byFile.set(chunks[i].trim(), chunks[i + 1].replace(/\n$/, ""));
-    const next = this._stickers.map((s) => {
-      const text = byFile.get(noteFilename(s.id));
-      return text == null ? s : { ...s, text: text.replace(/\n$/, "") };
-    });
-    this.commitStickers(next);
+    for (let i = 0; i + 1 < chunks.length; i += 2) {
+      // The header's own newline sits before the body; the `echo` after `cat`
+      // adds one more at the end. Strip both so the text round-trips cleanly.
+      byFile.set(chunks[i].trim(), chunks[i + 1].replace(/^\n/, "").replace(/\n$/, ""));
+    }
+
+    // Match a file back to the note that owns it, so a rename-free edit lands
+    // on the same sticker instead of creating a twin.
+    const byName = new Map<string, Sticker>();
+    for (const s of this._stickers) byName.set(s.file ?? noteFilename(s.id), s);
+
+    let changed = 0;
+    const next = [...this._stickers];
+
+    for (const [file, raw] of byFile) {
+      const text = raw.replace(/\n$/, "");
+      const owner = byName.get(file);
+      if (owner) {
+        const idx = next.findIndex((s) => s.id === owner.id);
+        if (idx >= 0 && next[idx].text !== text) {
+          next[idx] = { ...next[idx], text };
+          changed++;
+        }
+        continue;
+      }
+      // A file no note owns yet: adopt it as a new sticker, keeping the real
+      // filename (it may contain characters noteFilename would rewrite).
+      const id = file.replace(/\.md$/i, "") || `file-${Date.now().toString(36)}`;
+      if (next.some((s) => s.id === id)) continue;
+      const note = this.noteFromFile(id, text);
+      note.file = file === noteFilename(id) ? undefined : file;
+      next.push(note);
+      changed++;
+    }
+
+    // A note whose file vanished from the repo keeps its text but is no longer
+    // tracked here; that is the user's choice, so nothing is deleted.
+    if (changed) this.commitStickers(next);
+    return changed;
+  }
+
+  /** A new note standing in for a .md file that appeared in the repo. */
+  private noteFromFile(id: string, text: string): Sticker {
+    const n = this._stickers.length;
+    const ring = 0.09 + (n % 6) * 0.055;
+    const angle = n * 2.399963;
+    return {
+      ...createNote(NOTE_COLORS[n % NOTE_COLORS.length].id, 0.5, 0.5),
+      id,
+      text,
+      x: Math.min(0.82, Math.max(0.18, 0.5 + Math.cos(angle) * ring)),
+      y: Math.min(0.78, Math.max(0.2, 0.46 + Math.sin(angle) * ring)),
+      onTop: false,
+    };
+  }
+
+  // ── repo watcher (auto-sync of hand-edited .md files) ─────
+  /** Signature of the repo's .md files: name + mtime + size, one per line. */
+  private async gitSignatureNow(): Promise<string> {
+    const dir = this.gitDir();
+    const res = await this.exec(
+      `cd '${dir}' 2>/dev/null && for f in *.md; do [ -e "$f" ] || continue; stat -c '%n %Y %s' "$f"; done | sort`,
+      { timeout: 15000 },
+    );
+    return res.exitCode === 0 ? res.stdout.trim() : "";
+  }
+
+  /** Start or stop the watcher to match current settings. */
+  syncGitWatch(): void {
+    const want = this._git.autoSync && !!this._git.repoPath.trim() && this._phase === "ready";
+    if (want && !this.gitWatch) {
+      this.gitWatch = setInterval(() => void this.gitAutoSyncTick(), 4000);
+      this.gitSignature = "";
+      void this.gitAutoSyncTick();
+    } else if (!want && this.gitWatch) {
+      clearInterval(this.gitWatch);
+      this.gitWatch = null;
+    }
+    this.changed();
+  }
+
+  /** One watcher pass: if the repo changed underneath us, pull it in. */
+  private async gitAutoSyncTick(): Promise<void> {
+    if (this._gitBusy || !this._git.repoPath.trim()) return;
+    let sig: string;
+    try {
+      sig = await this.gitSignatureNow();
+    } catch {
+      return;
+    }
+    // No files yet: nothing to import, and a later write will change the sig.
+    if (!sig) { this.gitSignature = ""; return; }
+    // First pass imports whatever the repo already holds, so a fresh desk
+    // shows the notes that live on disk instead of an empty one.
+    if (sig === this.gitSignature) return;
+    this.gitSignature = sig;
+
+    // Our own writes also change the signature. Pulling is idempotent — text
+    // that already matches changes nothing — so this is safe either way.
+    this._gitBusy = true;
+    this.changed();
+    try {
+      const changed = await this.pullIntoDesk();
+      if (changed) this.gitLogLine(`Auto-synced ${changed} note(s) from ${this.gitDir()}`);
+    } catch (err) {
+      this.gitLogLine(`Auto-sync error: ${(err as Error).message}`);
+    } finally {
+      this._gitBusy = false;
+      this.changed();
+    }
   }
 
   touchGit(id: string): void {

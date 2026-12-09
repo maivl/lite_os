@@ -344,9 +344,14 @@ lion-radio lion-validation-feedback { display: none; }
   padding: 0.5em 0.6em;
   border-radius: 6px;
   overflow: auto;
+  white-space: pre;
+  tab-size: 2;
+  font-family: var(--k-font-mono);
+  line-height: 1.45;
   background: oklch(0.25 0 0 / 0.08);
 }
-.md-body .md-pre code { padding: 0; background: none; font-size: 0.88em; }
+.md-body .md-pre code { padding: 0; background: none; font-size: 0.88em; white-space: pre; }
+.md-body .md-gap { height: 0.9em; }
 .md-body a { color: oklch(0.45 0.13 250); text-decoration: underline; text-underline-offset: 2px; }
 .md-body strong { font-weight: 600; }
 .md-body .md-hl { border-radius: 2px; padding: 0 1px; }

@@ -27,7 +27,7 @@ const inline = (text: string): string => {
   return out.replace(/\u0000(\d+)\u0000/g, (_m, i) => `<code>${escapeHtml(codes[Number(i)])}</code>`);
 };
 
-const SPECIAL = /^\s*$|^```|^#{1,6}\s|^>\s?|^\s*([-*+]|\d+\.)\s+|^\s*(---|\*\*\*|___)\s*$/;
+const SPECIAL = /^\s*$|^```|^#{1,6}\s|^>\s?|^\s*([-*+]|\d+\.)\s+|^\s*(---|\*\*\*|___)\s*$|^(\t| {4})/;
 
 /**
  * Render the note's text as Markdown. Deliberately small and dependency-free:
@@ -88,8 +88,23 @@ export function renderMarkdown(src: string): string {
       continue;
     }
 
+    // Indented code: four spaces or a tab. A run of them is one block, and the
+    // common indent is stripped so the code starts at the note's left edge.
+    if (/^(\t| {4})/.test(line)) {
+      const buf: string[] = [];
+      while (i < lines.length && (/^(\t| {4})/.test(lines[i]) || /^\s*$/.test(lines[i]))) buf.push(lines[i++]);
+      while (buf.length && /^\s*$/.test(buf[buf.length - 1])) buf.pop();
+      const dedented = buf.map((l) => l.replace(/^(\t| {4})/, ""));
+      out.push(`<pre class="md-pre"><code>${escapeHtml(dedented.join("\n"))}</code></pre>`);
+      continue;
+    }
+
     if (/^\s*$/.test(line)) {
-      i++;
+      let blanks = 0;
+      while (i < lines.length && /^\s*$/.test(lines[i])) { blanks++; i++; }
+      // A single empty line is the paragraph break the renderer already puts
+      // between blocks; every extra blank line keeps its own line of height.
+      for (let n = 1; n < blanks && i < lines.length; n++) out.push('<div class="md-gap"></div>');
       continue;
     }
 

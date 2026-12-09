@@ -542,18 +542,18 @@ export class LiteOSStickers extends MachineElement {
               ${s.pinned ? pinGlyph("solid") : nothing}
             </span>
             ${editing ? html`
-              <div class="flex min-w-0 flex-1 flex-wrap items-center gap-0.5 pt-0.5">
+              <div class="flex min-w-0 flex-1 flex-wrap items-center gap-px pt-0.5">
                 ${NOTE_COLORS.map((c) => html`
                   <button type="button" data-note-color=${c.id} data-sticker-id=${s.id}
                     aria-label=${`Paper ${c.label}`} title=${c.label}
-                    class="h-3 w-3 rounded-full border ${ (s.color ?? "paper") === c.id ? "border-black/60 ring-1 ring-black/30" : "border-black/15" }"
+                    class="h-2.5 w-2.5 rounded-full border ${ (s.color ?? "paper") === c.id ? "border-black/60 ring-1 ring-black/30" : "border-black/15" }"
                     style=${`background:${swatch(c.id)}`}></button>
                 `)}
-                <span class="mx-0.5 h-3 w-px shrink-0 bg-black/15" aria-hidden="true"></span>
+                <span class="mx-0.5 h-2.5 w-px shrink-0 bg-black/15" aria-hidden="true"></span>
                 ${NOTE_INKS.map((c) => html`
                   <button type="button" data-note-ink=${c.id} data-sticker-id=${s.id}
                     aria-label=${`Ink ${c.label}`} title=${c.label}
-                    class="h-3 w-3 rounded-full border ${ (s.ink ?? "ink") === c.id ? "border-black/60 ring-1 ring-black/30" : "border-black/15" }"
+                    class="h-2.5 w-2.5 rounded-full border ${ (s.ink ?? "ink") === c.id ? "border-black/60 ring-1 ring-black/30" : "border-black/15" }"
                     style=${`background:${inkSwatch(c.id)}`}></button>
                 `)}
               </div>

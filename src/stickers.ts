@@ -32,8 +32,8 @@ export const NOTE_MIN_W = 180;
 export const NOTE_MAX_W = 560;
 export const NOTE_MIN_H = 110;
 export const NOTE_MAX_H = 460;
-export const NOTE_DEFAULT_W = 240;
-export const NOTE_DEFAULT_H = 240;
+export const NOTE_DEFAULT_W = 260;
+export const NOTE_DEFAULT_H = 260;
 
 export interface Sticker {
   id: string;

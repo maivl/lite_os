@@ -264,8 +264,11 @@ export class LiteOSStickers extends MachineElement {
       // note can never be dragged past the right/bottom of the window.
       const maxW = Math.min(NOTE_MAX_W, rect.width - this.resize.left);
       const maxH = Math.min(NOTE_MAX_H, rect.height - this.resize.top);
-      const w = Math.min(maxW, Math.max(NOTE_MIN_W, this.resize.w + (e.clientX - this.resize.startX)));
-      const h = Math.min(maxH, Math.max(NOTE_MIN_H, this.resize.h + (e.clientY - this.resize.startY)));
+      // Near the default size the grab snaps to it, so a note can be squared
+      // back up by eye without pixel hunting.
+      const snapSize = (n: number, d: number) => (Math.abs(n - d) <= SNAP ? d : n);
+      const w = Math.min(maxW, Math.max(NOTE_MIN_W, snapSize(this.resize.w + (e.clientX - this.resize.startX), NOTE_DEFAULT_W)));
+      const h = Math.min(maxH, Math.max(NOTE_MIN_H, snapSize(this.resize.h + (e.clientY - this.resize.startY), NOTE_DEFAULT_H)));
       el.style.width = `${w}px`;
       el.style.height = `${h}px`;
       return;
@@ -537,12 +540,12 @@ export class LiteOSStickers extends MachineElement {
         style=${this.noteStyle(s)}>
         <div class="note-glass flex h-full w-full flex-col overflow-hidden px-3.5 pb-3.5 pt-2.5"
           style=${`--note-bg:${swatch(s.color ?? "paper")}; color:var(--note-ink)`}>
-          <div class="mb-1.5 flex shrink-0 items-start gap-1">
-            <span class="flex items-center gap-1 pt-0.5 text-[10px] font-medium uppercase tracking-wide text-black/35">
+          <div class="mb-1.5 flex shrink-0 items-center gap-1">
+            <span class="flex items-center gap-1 text-[10px] font-medium uppercase tracking-wide text-black/35">
               ${s.pinned ? pinGlyph("solid") : nothing}
             </span>
             ${editing ? html`
-              <div class="flex min-w-0 flex-1 flex-wrap items-center gap-px pt-0.5">
+              <div class="flex min-w-0 flex-1 flex-wrap items-center gap-0.5">
                 ${NOTE_COLORS.map((c) => html`
                   <button type="button" data-note-color=${c.id} data-sticker-id=${s.id}
                     aria-label=${`Paper ${c.label}`} title=${c.label}
@@ -558,7 +561,7 @@ export class LiteOSStickers extends MachineElement {
                 `)}
               </div>
             ` : nothing}
-            <div class="ml-auto flex shrink-0 items-center gap-0.5 pt-0.5 transition-opacity duration-120 ${editing ? "opacity-100" : "opacity-0 group-hover:opacity-100"}">
+            <div class="ml-auto flex shrink-0 items-center gap-0.5 transition-opacity duration-120 ${editing ? "opacity-100" : "opacity-0 group-hover:opacity-100"}">
               <button type="button" data-top=${s.id}
                 aria-label=${s.onTop ? "Lower note behind windows" : "Bring note above windows"}
                 title=${s.onTop ? "Cancel top" : "Bring to top"}

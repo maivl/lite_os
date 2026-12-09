@@ -159,8 +159,9 @@ export class LiteOSStickers extends MachineElement {
     const s = this.machine.stickers.find((x) => x.id === el.dataset.id);
     if (!s) return;
 
-    // Resize handle: corner grip, works even when pinned.
+    // Resize handle: corner grip. A pinned note is locked, so the grip is dead.
     if (target.closest("[data-resize]")) {
+      if (s.pinned) return;
       e.preventDefault();
       e.stopPropagation();
       el.setPointerCapture?.(e.pointerId);
@@ -375,6 +376,8 @@ export class LiteOSStickers extends MachineElement {
   private onDblClick = (e: Event) => {
     const el = (e.target as HTMLElement).closest<HTMLElement>("[data-sticker]");
     if (!el || !el.dataset.id) return;
+    // A pinned note is locked: it cannot be opened for editing.
+    if (this.machine.stickers.find((s) => s.id === el.dataset.id)?.pinned) return;
     this.machine.editSticker(el.dataset.id);
   };
 
@@ -409,13 +412,19 @@ export class LiteOSStickers extends MachineElement {
     }
     const pin = target.closest<HTMLElement>("[data-pin]");
     if (pin) {
-      if (pin.dataset.pin) this.machine.togglePin(pin.dataset.pin);
+      const id = pin.dataset.pin;
+      if (!id) return;
+      const s = this.machine.stickers.find((x) => x.id === id);
+      // Pinning locks the note, so leave the editor before it becomes read-only.
+      if (s && !s.pinned && this.machine.editingId === id) this.machine.editSticker(null);
+      this.machine.togglePin(id);
       return;
     }
     const del = target.closest<HTMLElement>("[data-delete]");
     if (del) {
       const id = del.dataset.delete;
       if (!id) return;
+      if (this.machine.stickers.find((s) => s.id === id)?.pinned) return;
       if (this.confirmingDelete === id) {
         // Second click confirms: drop the note and its file.
         this.confirmingDelete = null;
@@ -573,7 +582,7 @@ export class LiteOSStickers extends MachineElement {
                 class="flex h-4 w-4 items-center justify-center rounded-chip ${s.pinned ? "text-black/70" : "text-black/40"} hover:bg-black/10 hover:text-black/80">
                 ${pinGlyph(s.pinned ? "solid" : "line")}
               </button>
-              ${this.confirmingDelete === s.id ? html`
+              ${s.pinned ? nothing : this.confirmingDelete === s.id ? html`
                 <button type="button" data-delete=${s.id} aria-label="Confirm delete" title="Click again to delete"
                   class="flex h-4 w-4 items-center justify-center rounded-chip bg-[oklch(0.6_0.21_22)] text-white hover:brightness-110">
                   ${trashGlyph()}
@@ -599,10 +608,12 @@ export class LiteOSStickers extends MachineElement {
               ${noteFilename(s.id)}
             </div>
           `}
-          <span data-resize aria-label="Resize note" title="Resize"
-            class="absolute bottom-0 right-0 h-4 w-4 cursor-nwse-resize ${s.pinned ? "" : "opacity-0 group-hover:opacity-100"} transition-opacity duration-120">
-            <svg viewBox="0 0 16 16" class="h-4 w-4 text-black/25" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M5 13L13 5M9 13l4-4" /></svg>
-          </span>
+          ${s.pinned ? nothing : html`
+            <span data-resize aria-label="Resize note" title="Resize"
+              class="absolute bottom-0 right-0 h-4 w-4 cursor-nwse-resize opacity-0 transition-opacity duration-120 group-hover:opacity-100">
+              <svg viewBox="0 0 16 16" class="h-4 w-4 text-black/25" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M5 13L13 5M9 13l4-4" /></svg>
+            </span>
+          `}
         </div>
       </div>
     `;

@@ -507,6 +507,8 @@ export class Machine extends EventTarget {
 
   editSticker(id: string | null): void {
     if (this._editingId === id) return;
+    // A pinned note is locked: nothing changes it until it is unpinned.
+    if (id && this._stickers.find((s) => s.id === id)?.pinned) return;
     this._editingId = id;
     // Always emit change: entering edit on the already-topmost note used to
     // return early through bringToFront, so the view never re-rendered and the

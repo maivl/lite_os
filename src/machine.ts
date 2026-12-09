@@ -1,9 +1,28 @@
 import { createTailscaleConfig, handleTailscaleEvent, openTailscaleLogin, tailscaleLogout, type TailscaleStatus } from "./tailscale";
 import { WISP_CHOICES, hasOwnWispServer, loadWispChoice, saveWispChoice, selectedWispUrl, wispServers } from "./network";
+import { loadGitSettings, noteFilename, noteToMarkdown, saveGitSettings, type GitSettings } from "./git-settings";
+import {
+  NOTE_COLORS,
+  NOTE_MAX_H,
+  NOTE_MAX_W,
+  NOTE_MIN_H,
+  NOTE_MIN_W,
+  createNote,
+  loadStickers,
+  saveStickers,
+  type NoteColor,
+  type Sticker,
+} from "./stickers";
 
 export type Theme = "light" | "dark";
 export type Phase = "booting" | "ready" | "error";
 export type WinState = "normal" | "maximized" | "minimized" | "closed";
+
+export interface ExecReply {
+  stdout: string;
+  stderr: string;
+  exitCode: number | null;
+}
 export type Tab = {
   id: string;
   kind: "console" | "pty";
@@ -74,9 +93,17 @@ export class Machine extends EventTarget {
   private _bootedWisp = selectedWispUrl();
   private _tsStatus: TailscaleStatus = { state: "off" };
   private _settingsOpen = false;
+  private _stickers: Sticker[] = loadStickers();
+  private _editingId: string | null = null;
+  private _git: GitSettings = loadGitSettings();
+  private _gitBusy = false;
+  private _gitLog: string[] = [];
+  private _noteGitOpen = false;
 
   private worker: Worker | null = null;
   private attached = new Set<string>();
+  private execPending = new Map<string, { resolve: (r: ExecReply) => void; reject: (e: Error) => void }>();
+  private execSeq = 0;
   private tsPoll: ReturnType<typeof setInterval> | null = null;
   private bootTimeout: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
@@ -94,6 +121,12 @@ export class Machine extends EventTarget {
   get bootedWisp() { return this._bootedWisp; }
   get tsStatus() { return this._tsStatus; }
   get settingsOpen() { return this._settingsOpen; }
+  get stickers() { return this._stickers; }
+  get editingId() { return this._editingId; }
+  get git() { return this._git; }
+  get gitBusy() { return this._gitBusy; }
+  get gitLog() { return this._gitLog; }
+  get noteGitOpen() { return this._noteGitOpen; }
 
   get showWindow() { return this._winState !== "minimized" && this._winState !== "closed"; }
   get taskActive() { return this._winState !== "closed" && this._winState !== "minimized"; }
@@ -154,6 +187,16 @@ export class Machine extends EventTarget {
         }
         case "pty-output": this.emit("pty-output", { id: msg.id as string, text: msg.text as string }); break;
         case "pty-closed": this.emit("pty-closed", { id: msg.id as string }); break;
+
+        case "exec-result": {
+          const pending = this.execPending.get(msg.id as string);
+          if (pending) {
+            this.execPending.delete(msg.id as string);
+            if (msg.ok) pending.resolve(msg.result as ExecReply);
+            else pending.reject(new Error(String(msg.message)));
+          }
+          break;
+        }
 
         case "tailscale": {
           this.setTsStatus(handleTailscaleEvent(msg.event, this._tsStatus));
@@ -259,6 +302,21 @@ export class Machine extends EventTarget {
     this.worker?.postMessage({ type: "pty-resize", id, cols, rows });
   }
 
+  /** Run a shell command in the guest; resolves with its output and exit code. */
+  exec(command: string, opts?: { cwd?: string; input?: string; timeout?: number }): Promise<ExecReply> {
+    if (!this.worker) return Promise.reject(new Error("VM not running"));
+    const id = `exec-${++this.execSeq}`;
+    return new Promise<ExecReply>((resolve, reject) => {
+      this.execPending.set(id, { resolve, reject });
+      this.worker!.postMessage({ type: "exec", id, command, ...opts });
+      if (opts?.timeout) {
+        setTimeout(() => {
+          if (this.execPending.delete(id)) reject(new Error("exec timed out"));
+        }, opts.timeout + 2000);
+      }
+    });
+  }
+
   // ── window ────────────────────────────────────────────────
   minimize(): void { this._winState = "minimized"; this.changed(); }
   toggleMaximize(): void {
@@ -299,8 +357,233 @@ export class Machine extends EventTarget {
   dismissNetDown(): void { this._netDown = null; this.changed(); }
 
   // ── settings panel ────────────────────────────────────────
-  toggleSettings(): void { this._settingsOpen = !this._settingsOpen; this.changed(); }
+  toggleSettings(): void {
+    this._settingsOpen = !this._settingsOpen;
+    this.changed();
+  }
   closeSettings(): void { if (this._settingsOpen) { this._settingsOpen = false; this.changed(); } }
+
+  // ── stickers ──────────────────────────────────────────────
+  private commitStickers(next: Sticker[]): void {
+    this._stickers = next;
+    saveStickers(next);
+    this.changed();
+  }
+
+  addNote(color: NoteColor, x: number, y: number): string {
+    const note = createNote(color, x, y);
+    this.commitStickers([...this._stickers, note]);
+    return note.id;
+  }
+
+  /** Dock button: drop a new note straight away, cycling through paper colours. */
+  newNote(): string {
+    const n = this._stickers.length;
+    const color = NOTE_COLORS[n % NOTE_COLORS.length].id;
+    const ring = 0.09 + (n % 6) * 0.055;
+    const angle = n * 2.399963; // golden angle: spreads successive drops
+    const x = Math.min(0.82, Math.max(0.18, 0.5 + Math.cos(angle) * ring));
+    const y = Math.min(0.78, Math.max(0.2, 0.46 + Math.sin(angle) * ring));
+    const id = this.addNote(color, x, y);
+    this.editSticker(id);
+    return id;
+  }
+
+  moveSticker(id: string, x: number, y: number): void {
+    this.commitStickers(this._stickers.map((s) => (s.id === id ? { ...s, x, y } : s)));
+  }
+
+  updateNote(id: string, patch: Partial<Pick<Sticker, "text" | "color" | "ink">>): void {
+    this.commitStickers(this._stickers.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+  }
+
+  resizeSticker(id: string, w: number, h: number): void {
+    const cw = Math.min(NOTE_MAX_W, Math.max(NOTE_MIN_W, w));
+    const ch = Math.min(NOTE_MAX_H, Math.max(NOTE_MIN_H, h));
+    this.commitStickers(this._stickers.map((s) => (s.id === id ? { ...s, w: cw, h: ch } : s)));
+  }
+
+  togglePin(id: string): void {
+    this.commitStickers(this._stickers.map((s) => (s.id === id ? { ...s, pinned: !s.pinned } : s)));
+  }
+
+  toggleOnTop(id: string): void {
+    this.commitStickers(this._stickers.map((s) => (s.id === id ? { ...s, onTop: !s.onTop } : s)));
+  }
+
+  removeSticker(id: string): void {
+    if (this._editingId === id) this._editingId = null;
+    this.commitStickers(this._stickers.filter((s) => s.id !== id));
+    // A deleted note should not leave an orphan file in the repo.
+    if (this._git.repoPath.trim()) {
+      this.gitRemoveNote(id).catch((e) => this.gitLogLine(`Error: ${(e as Error).message}`));
+    }
+  }
+
+  /** Raise a note among the on-top notes (it is above windows only if onTop). */
+  bringToFront(id: string): void {
+    const s = this._stickers.find((x) => x.id === id);
+    if (!s || this._stickers[this._stickers.length - 1]?.id === id) return;
+    this._stickers = [...this._stickers.filter((x) => x.id !== id), s];
+    saveStickers(this._stickers);
+  }
+
+  editSticker(id: string | null): void {
+    if (this._editingId === id) return;
+    this._editingId = id;
+    // Always emit change: entering edit on the already-topmost note used to
+    // return early through bringToFront, so the view never re-rendered and the
+    // note stayed non-editable.
+    if (id) this.bringToFront(id);
+    this.changed();
+  }
+
+  // ── git ───────────────────────────────────────────────────
+  toggleNoteGit(): void {
+    this._noteGitOpen = !this._noteGitOpen;
+    this.changed();
+  }
+  closeNoteGit(): void {
+    if (this._noteGitOpen) { this._noteGitOpen = false; this.changed(); }
+  }
+
+  updateGit(patch: Partial<GitSettings>): void {
+    this._git = { ...this._git, ...patch };
+    saveGitSettings(this._git);
+    this.changed();
+  }
+
+  private gitLogLine(line: string): void {
+    this._gitLog = [...this._gitLog.slice(-49), line];
+    this.changed();
+  }
+
+  /** Absolute path for a note's markdown file inside the configured repo. */
+  private notePath(id: string): string {
+    const repo = this._git.repoPath.replace(/\/+$/, "");
+    const sub = this._git.subdir.replace(/^\/+|\/+$/g, "");
+    return sub ? `${repo}/${sub}/${noteFilename(id)}` : `${repo}/${noteFilename(id)}`;
+  }
+
+  /**
+   * Make sure the repo exists, has the configured identity and branch, and that
+   * the notes subdir is present. Idempotent: safe to call before every write.
+   */
+  private async gitEnsure(repo: string): Promise<void> {
+    const g = this._git;
+    const fail = (step: string, r: ExecReply) => {
+      const msg = (r.stderr || r.stdout || "").trim() || `exit ${r.exitCode}`;
+      throw new Error(`${step}: ${msg}`);
+    };
+    let r = await this.exec(`mkdir -p '${repo}'`, { timeout: 15000 });
+    if (r.exitCode !== 0) fail("mkdir", r);
+    r = await this.exec(`cd '${repo}' && (git rev-parse --is-inside-work-tree >/dev/null 2>&1 || git init -q)`, { timeout: 20000 });
+    if (r.exitCode !== 0) fail("git init", r);
+    r = await this.exec(`cd '${repo}' && git config user.name '${g.userName.replace(/'/g, "")}' && git config user.email '${g.userEmail.replace(/'/g, "")}'`, { timeout: 15000 });
+    if (r.exitCode !== 0) fail("git config", r);
+    r = await this.exec(`cd '${repo}' && git rev-parse --verify '${g.branch}' >/dev/null 2>&1 || git checkout -q -b '${g.branch}'`, { timeout: 15000 });
+    if (r.exitCode !== 0) fail("checkout", r);
+    if (g.subdir) {
+      r = await this.exec(`mkdir -p '${repo}/${g.subdir}'`, { timeout: 15000 });
+      if (r.exitCode !== 0) fail("mkdir subdir", r);
+    }
+  }
+
+  /** Persist one note to the repo as Markdown. */
+  private async gitWriteNote(id: string): Promise<void> {
+    const s = this._stickers.find((x) => x.id === id);
+    if (!s) return;
+    const repo = this._git.repoPath.trim();
+    if (!repo) return;
+    await this.gitEnsure(repo);
+    const path = this.notePath(id);
+    const body = noteToMarkdown(s);
+    // A heredoc keeps arbitrary note text out of shell quoting trouble.
+    const marker = "LITEOS_NOTE_EOF";
+    let r = await this.exec(`cat > '${path}' <<'${marker}'\n${body}\n${marker}\n`, { timeout: 15000 });
+    if (r.exitCode !== 0) throw new Error(`write ${path}: ${(r.stderr || r.stdout).trim()}`);
+    if (this._git.autoCommit) {
+      const msg = `note: save ${noteFilename(id)}`;
+      r = await this.exec(`cd '${repo}' && git add -A && git commit -q -m '${msg}' || true`, { timeout: 20000 });
+      if (r.exitCode !== 0) throw new Error(`commit: ${(r.stderr || r.stdout).trim()}`);
+    }
+  }
+
+  /** Delete a note's file and commit the removal (used when a note ends up empty). */
+  private async gitRemoveNote(id: string): Promise<void> {
+    const repo = this._git.repoPath.trim();
+    if (!repo) return;
+    const path = this.notePath(id);
+    let r = await this.exec(`rm -f '${path}'`, { timeout: 15000 });
+    if (r.exitCode !== 0) throw new Error(`rm ${path}: ${(r.stderr || r.stdout).trim()}`);
+    if (this._git.autoCommit) {
+      const msg = `note: remove ${noteFilename(id)}`;
+      r = await this.exec(`cd '${repo}' && git add -A && git commit -q -m '${msg}' || true`, { timeout: 20000 });
+      if (r.exitCode !== 0) throw new Error(`commit: ${(r.stderr || r.stdout).trim()}`);
+    }
+  }
+
+  /** Write every note to the repo (manual "sync all"). */
+  async gitSyncAll(): Promise<void> {
+    const repo = this._git.repoPath.trim();
+    if (!repo) return;
+    if (this._gitBusy) return;
+    this._gitBusy = true;
+    this.changed();
+    try {
+      this.gitLogLine(`Syncing ${this._stickers.length} note(s) → ${repo}`);
+      for (const s of this._stickers) {
+        await (s.text.trim() ? this.gitWriteNote(s.id) : this.gitRemoveNote(s.id));
+      }
+      this.gitLogLine("Done.");
+    } catch (err) {
+      this.gitLogLine(`Error: ${(err as Error).message}`);
+    } finally {
+      this._gitBusy = false;
+      this.changed();
+    }
+  }
+
+  /** Read whatever .md files the repo has back into notes (manual "pull"). */
+  async gitPullNotes(): Promise<void> {
+    const repo = this._git.repoPath.trim();
+    if (!repo || this._gitBusy) return;
+    this._gitBusy = true;
+    this.changed();
+    try {
+      this.gitLogLine(`Pulling notes ← ${repo}`);
+      const dir = this._git.subdir ? `${repo}/${this._git.subdir}` : repo;
+      const res = await this.exec(`cd '${dir}' && for f in *.md; do [ -e "$f" ] || continue; echo "===FILE:$f==="; cat "$f"; echo; done`, { timeout: 20000 });
+      this.mergePulled(res.stdout);
+      this.gitLogLine("Done.");
+    } catch (err) {
+      this.gitLogLine(`Error: ${(err as Error).message}`);
+    } finally {
+      this._gitBusy = false;
+      this.changed();
+    }
+  }
+
+  /** Turn a concatenated file dump into notes, matching existing ones by filename. */
+  private mergePulled(dump: string): void {
+    const chunks = dump.split(/^===FILE:(.+?)===$/m).slice(1);
+    const byFile = new Map<string, string>();
+    for (let i = 0; i + 1 < chunks.length; i += 2) byFile.set(chunks[i].trim(), chunks[i + 1].replace(/\n$/, ""));
+    const next = this._stickers.map((s) => {
+      const text = byFile.get(noteFilename(s.id));
+      return text == null ? s : { ...s, text: text.replace(/\n$/, "") };
+    });
+    this.commitStickers(next);
+  }
+
+  touchGit(id: string): void {
+    // Fire-and-forget on save: the view should not wait on the guest.
+    if (!this._git.repoPath.trim() || !this._git.autoCommit) return;
+    const s = this._stickers.find((x) => x.id === id);
+    // An emptied note should not leave a file behind: drop it from the repo.
+    const write = s && s.text.trim() ? this.gitWriteNote(id) : this.gitRemoveNote(id);
+    write.catch((e) => this.gitLogLine(`Error: ${(e as Error).message}`));
+  }
 
   // ── tailscale ─────────────────────────────────────────────
   openTsLogin(): void {

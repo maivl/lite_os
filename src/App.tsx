@@ -2,8 +2,10 @@ import { onCleanup, onMount } from "solid-js";
 import { Machine } from "./machine";
 import "./lion-setup";
 import "./components/liteos-terminal";
+import "./components/liteos-stickers";
 import "./components/liteos-dock";
 import "./components/liteos-settings";
+import "./components/liteos-note-git";
 import "./components/liteos-boot";
 
 /**
@@ -44,8 +46,10 @@ export function App() {
       <div id="desktop">
         <liteos-terminal machine={machine}></liteos-terminal>
       </div>
+      <liteos-stickers machine={machine}></liteos-stickers>
       <liteos-dock machine={machine}></liteos-dock>
       <liteos-settings machine={machine}></liteos-settings>
+      <liteos-note-git machine={machine}></liteos-note-git>
       <liteos-boot machine={machine}></liteos-boot>
     </div>
   );

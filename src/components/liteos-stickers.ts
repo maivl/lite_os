@@ -1,0 +1,562 @@
+import { html, nothing } from "lit";
+import { LiteElement } from "./lite-element";
+import type { Machine } from "../machine";
+import {
+  NOTE_COLORS,
+  NOTE_INKS,
+  NOTE_MIN_W,
+  NOTE_MAX_W,
+  NOTE_MIN_H,
+  NOTE_MAX_H,
+  NOTE_DEFAULT_W,
+  NOTE_DEFAULT_H,
+  type NoteColor,
+  type NoteInk,
+  type Sticker,
+} from "../stickers";
+import { pinGlyph, topGlyph, gitGlyph } from "./sticker-icons";
+import { renderMarkdown } from "../markdown";
+
+const NOTE_BG: Record<NoteColor, string> = {
+  paper: "oklch(0.97 0.02 95)",
+  sky: "oklch(0.94 0.04 235)",
+  mint: "oklch(0.95 0.04 165)",
+  lilac: "oklch(0.94 0.04 300)",
+  rose: "oklch(0.95 0.04 15)",
+  amber: "oklch(0.96 0.05 80)",
+};
+
+const NOTE_INK: Record<NoteInk, string> = {
+  ink: "oklch(0.25 0 0)",
+  slate: "oklch(0.45 0.03 250)",
+  crimson: "oklch(0.48 0.17 22)",
+  azure: "oklch(0.45 0.14 250)",
+  forest: "oklch(0.42 0.12 150)",
+  plum: "oklch(0.42 0.13 320)",
+};
+
+const swatch = (c: NoteColor) => NOTE_BG[c];
+const inkSwatch = (c: NoteInk) => NOTE_INK[c];
+
+/** Drag snapping: edges/centres within this many px snap together. */
+const SNAP = 10;
+
+interface Box {
+  l: number;
+  t: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * <liteos-stickers> — desktop sticky notes.
+ *
+ * Notes are drawn in two layers so their stacking matches how a desktop note
+ * behaves: by default a note sits *under* the windows (behind the terminal,
+ * `z-[5]`), and "bring to top" lifts it above them (`z-[70]`). The desk itself
+ * is pointer-transparent, so an empty spot passes a click through to the note
+ * underneath, while the terminal window keeps its own pointer events.
+ *
+ * Positions are fractions of the desk (see stickers.ts), so a layout lands in
+ * the same relative place on any window size. A note is text you double-click
+ * into; drag it by its body; resize it from the bottom-right corner; pin it to
+ * lock it in place. While dragging, a note snaps its edges and centre to nearby
+ * notes.
+ *
+ * The picker is a popover from the dock: a real panel with a border and its own
+ * background, not a floating shadow, so it reads on the white desk.
+ */
+export class LiteOSStickers extends LiteElement {
+  static properties = {
+    machine: { attribute: false },
+  };
+
+  declare machine: Machine;
+
+  private bound?: Machine;
+  private re = () => this.requestUpdate();
+  private drag: { id: string; dx: number; dy: number } | null = null;
+  private resize: {
+    id: string;
+    startX: number;
+    startY: number;
+    w: number;
+    h: number;
+    left: number;
+    top: number;
+  } | null = null;
+  private editingStarted: string | null = null;
+
+  connectedCallback() {
+    super.connectedCallback();
+    this.addEventListener("pointerdown", this.onPointerDown);
+    this.addEventListener("dblclick", this.onDblClick);
+    this.addEventListener("click", this.onClick);
+    this.addEventListener("blur", this.onBlur, true);
+    this.addEventListener("keydown", this.onKeyDown);
+    // Capture-phase so a press on the desk or elsewhere ends the edit even
+    // though those events never reach this layer (it sits above the desk and is
+    // pointer-events-none on empty space).
+    window.addEventListener("pointerdown", this.onWindowPointerDown, true);
+    window.addEventListener("pointermove", this.onPointerMove);
+    window.addEventListener("pointerup", this.onPointerUp);
+    window.addEventListener("pointercancel", this.onPointerUp);
+  }
+
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    this.removeEventListener("pointerdown", this.onPointerDown);
+    this.removeEventListener("dblclick", this.onDblClick);
+    this.removeEventListener("click", this.onClick);
+    this.removeEventListener("blur", this.onBlur, true);
+    this.removeEventListener("keydown", this.onKeyDown);
+    window.removeEventListener("pointerdown", this.onWindowPointerDown, true);
+    window.removeEventListener("pointermove", this.onPointerMove);
+    window.removeEventListener("pointerup", this.onPointerUp);
+    window.removeEventListener("pointercancel", this.onPointerUp);
+    this.bound?.removeEventListener("change", this.re);
+  }
+
+  updated(changed: Map<string, unknown>) {
+    if (changed.has("machine") && this.machine && this.machine !== this.bound) {
+      this.bound?.removeEventListener("change", this.re);
+      this.bound = this.machine;
+      this.machine.addEventListener("change", this.re);
+    }
+    this.syncEditing();
+  }
+
+  private deskRect(): DOMRect | null {
+    const desk = document.getElementById("desktop");
+    return desk ? desk.getBoundingClientRect() : null;
+  }
+
+  private elOf(id: string): HTMLElement | null {
+    return this.querySelector<HTMLElement>(`[data-sticker][data-id="${id}"]`);
+  }
+
+  // ── pointer: drag + resize + snap ──────────────────────────
+  private onPointerDown = (e: PointerEvent) => {
+    const target = e.target as HTMLElement;
+
+    // Keep focus on the note body when a control is pressed, so the editor
+    // does not blur and unmount the control before its click lands. The actual
+    // action runs in onClick, which keyboard activation also fires.
+    if (target.closest("[data-note-color], [data-note-ink], [data-pin], [data-top], [data-delete], [data-git]")) {
+      e.preventDefault();
+      return;
+    }
+
+    const el = target.closest<HTMLElement>("[data-sticker]");
+    if (!el || !el.dataset.id) return;
+    const s = this.machine.stickers.find((x) => x.id === el.dataset.id);
+    if (!s) return;
+
+    // Resize handle: corner grip, works even when pinned.
+    if (target.closest("[data-resize]")) {
+      e.preventDefault();
+      e.stopPropagation();
+      el.setPointerCapture?.(e.pointerId);
+      // Anchor the top-left: the note grows down-right, its start x/y never move.
+      this.resize = {
+        id: s.id,
+        startX: e.clientX,
+        startY: e.clientY,
+        w: el.offsetWidth,
+        h: el.offsetHeight,
+        left: el.offsetLeft,
+        top: el.offsetTop,
+      };
+      return;
+    }
+
+    if (target.isContentEditable || target.closest("button")) return;
+    if (s.pinned) return;
+
+    const rect = el.getBoundingClientRect();
+    this.drag = { id: s.id, dx: e.clientX - rect.left, dy: e.clientY - rect.top };
+    el.setPointerCapture?.(e.pointerId);
+    e.preventDefault();
+  };
+
+  /** End the current edit when the press lands outside the edited note. */
+  private onWindowPointerDown = (e: PointerEvent) => {
+    const editingId = this.machine?.editingId;
+    if (!editingId) return;
+    const target = e.target as HTMLElement;
+    // A press on the note's own controls is handled by click, not here.
+    if (target.closest("[data-note-color], [data-note-ink], [data-pin], [data-top], [data-delete], [data-git]")) return;
+    const body = this.elOf(editingId)?.querySelector<HTMLElement>("[data-note-text]");
+    if (body && body.contains(target)) return;
+    if (body) this.saveNoteBody(editingId, body);
+    this.machine.editSticker(null);
+  };
+
+  private onPointerMove = (e: PointerEvent) => {
+    const rect = this.deskRect();
+    if (!rect) return;
+
+    if (this.resize) {
+      const el = this.elOf(this.resize.id);
+      if (!el) return;
+      // Growth is bounded both by the size limits and by the desk edge, so a
+      // note can never be dragged past the right/bottom of the window.
+      const maxW = Math.min(NOTE_MAX_W, rect.width - this.resize.left);
+      const maxH = Math.min(NOTE_MAX_H, rect.height - this.resize.top);
+      const w = Math.min(maxW, Math.max(NOTE_MIN_W, this.resize.w + (e.clientX - this.resize.startX)));
+      const h = Math.min(maxH, Math.max(NOTE_MIN_H, this.resize.h + (e.clientY - this.resize.startY)));
+      el.style.width = `${w}px`;
+      el.style.height = `${h}px`;
+      return;
+    }
+    if (!this.drag) return;
+    const el = this.elOf(this.drag.id);
+    if (!el) return;
+
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    let left = e.clientX - this.drag.dx - rect.left;
+    let top = e.clientY - this.drag.dy - rect.top;
+
+    const snapped = this.snap(this.drag.id, { l: left, t: top, w, h }, rect);
+    left = snapped.l;
+    top = snapped.t;
+
+    // Keep the whole note inside the desk: the grab point may ask to go past an
+    // edge, but the note itself stops flush against it.
+    left = Math.min(Math.max(0, left), Math.max(0, rect.width - w));
+    top = Math.min(Math.max(0, top), Math.max(0, rect.height - h));
+
+    el.style.left = `${left}px`;
+    el.style.top = `${top}px`;
+    el.toggleAttribute("data-snapped", snapped.hit);
+  };
+
+  private onPointerUp = () => {
+    const rect = this.deskRect();
+
+    if (this.drag && rect) {
+      const { id } = this.drag;
+      const el = this.elOf(id);
+      if (el) {
+        el.removeAttribute("data-snapped");
+        const box = el.getBoundingClientRect();
+        const cx = (box.left - rect.left) / rect.width;
+        const cy = (box.top - rect.top) / rect.height;
+        this.machine.moveSticker(id, Math.min(1, Math.max(0, cx)), Math.min(1, Math.max(0, cy)));
+      }
+    }
+    if (this.resize) {
+      const el = this.elOf(this.resize.id);
+      if (el) this.machine.resizeSticker(this.resize.id, el.offsetWidth, el.offsetHeight);
+    }
+
+    this.drag = null;
+    this.resize = null;
+  };
+
+  /**
+   * Nudge a dragged box so its edges or centre line up with a nearby note, the
+   * desk border, or the terminal window's frame. Returns the adjusted top-left
+   * and whether anything snapped.
+   */
+  private snap(id: string, box: Box, rect: DOMRect): { l: number; t: number; hit: boolean } {
+    const boxes: Box[] = [];
+    for (const s of this.machine.stickers) {
+      if (s.id === id) continue;
+      const o = this.elOf(s.id);
+      if (!o) continue;
+      const r = o.getBoundingClientRect();
+      boxes.push({ l: r.left - rect.left, t: r.top - rect.top, w: r.width, h: r.height });
+    }
+
+    // Reference lines to snap against, in desk coordinates: the desk border and
+    // any visible window frame. Each contributes the same edge set as a note.
+    const edgesX: number[] = [0, rect.width];
+    const edgesY: number[] = [0, rect.height];
+    for (const win of document.querySelectorAll<HTMLElement>("[data-window]")) {
+      if (win.offsetParent === null || getComputedStyle(win).visibility === "hidden") continue;
+      const wr = win.getBoundingClientRect();
+      if (wr.width < 2 || wr.height < 2) continue;
+      boxes.push({ l: wr.left - rect.left, t: wr.top - rect.top, w: wr.width, h: wr.height });
+    }
+
+    const myX = [box.l, box.l + box.w / 2, box.l + box.w];
+    const myY = [box.t, box.t + box.h / 2, box.t + box.h];
+    let bestX = { d: SNAP + 1, at: box.l };
+    let bestY = { d: SNAP + 1, at: box.t };
+
+    const considerX = (t: number) => {
+      for (const m of myX) {
+        const d = t - m;
+        if (Math.abs(d) < Math.abs(bestX.d)) bestX = { d, at: box.l + d };
+      }
+    };
+    const considerY = (t: number) => {
+      for (const m of myY) {
+        const d = t - m;
+        if (Math.abs(d) < Math.abs(bestY.d)) bestY = { d, at: box.t + d };
+      }
+    };
+
+    for (const o of boxes) {
+      for (const t of [o.l, o.l + o.w / 2, o.l + o.w]) considerX(t);
+      for (const t of [o.t, o.t + o.h / 2, o.t + o.h]) considerY(t);
+    }
+    for (const t of edgesX) considerX(t);
+    for (const t of edgesY) considerY(t);
+
+    const hitX = Math.abs(bestX.d) <= SNAP;
+    const hitY = Math.abs(bestY.d) <= SNAP;
+    return {
+      l: hitX ? bestX.at : box.l,
+      t: hitY ? bestY.at : box.t,
+      hit: hitX || hitY,
+    };
+  }
+
+  // ── interaction ────────────────────────────────────────────
+  private onDblClick = (e: Event) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>("[data-sticker]");
+    if (!el || !el.dataset.id) return;
+    this.machine.editSticker(el.dataset.id);
+  };
+
+  private onClick = (e: Event) => {
+    const target = e.target as HTMLElement;
+
+    const colorBtn = target.closest<HTMLElement>("[data-note-color]");
+    if (colorBtn) {
+      const id = colorBtn.dataset.stickerId;
+      const color = colorBtn.dataset.noteColor as NoteColor | undefined;
+      if (id && color) this.machine.updateNote(id, { color });
+      return;
+    }
+    const inkBtn = target.closest<HTMLElement>("[data-note-ink]");
+    if (inkBtn) {
+      const id = inkBtn.dataset.stickerId;
+      const ink = inkBtn.dataset.noteInk as NoteInk | undefined;
+      if (id && ink) this.machine.updateNote(id, { ink });
+      return;
+    }
+    const git = target.closest<HTMLElement>("[data-git]");
+    if (git) {
+      this.machine.toggleNoteGit();
+      return;
+    }
+    const top = target.closest<HTMLElement>("[data-top]");
+    if (top) {
+      const id = top.dataset.top;
+      if (id) {
+        const s = this.machine.stickers.find((x) => x.id === id);
+        // Dropping a note back behind the windows should not leave a caret on
+        // it that the user can no longer see or reach.
+        if (s?.onTop && this.machine.editingId === id) this.machine.editSticker(null);
+        this.machine.toggleOnTop(id);
+      }
+      return;
+    }
+    const pin = target.closest<HTMLElement>("[data-pin]");
+    if (pin) {
+      if (pin.dataset.pin) this.machine.togglePin(pin.dataset.pin);
+      return;
+    }
+    const del = target.closest<HTMLElement>("[data-delete]");
+    if (del) {
+      if (del.dataset.delete) this.machine.removeSticker(del.dataset.delete);
+      return;
+    }
+  };
+
+  /**
+   * Persist the editor's contents. The editor is the note's Markdown source, so
+   * what it holds is exactly what to store.
+   */
+  private saveNoteBody(id: string, body: HTMLElement): void {
+    this.machine.updateNote(id, { text: body.textContent ?? "" });
+    this.machine.touchGit(id);
+  }
+
+  private onBlur = (e: Event) => {
+    const el = e.target as HTMLElement;
+    if (!el.isContentEditable) return;
+    const id = el.closest<HTMLElement>("[data-sticker]")?.dataset.id;
+    if (id) this.saveNoteBody(id, el);
+    this.machine.editSticker(null);
+  };
+
+  private onKeyDown = (e: KeyboardEvent) => {
+    const el = e.target as HTMLElement;
+    if (!el.isContentEditable) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      el.blur();
+      return;
+    }
+    // Enter inserts a plain newline, not a <div>: the editor's textContent has to
+    // stay character-for-character equal to the note's Markdown source, which is
+    // what selection offsets and the saved text are measured against.
+    if (e.key === "Enter") {
+      e.preventDefault();
+      document.execCommand("insertText", false, "\n");
+    }
+  };
+
+  private syncEditing() {
+    const id = this.machine?.editingId;
+    for (const el of this.querySelectorAll<HTMLElement>("[data-sticker]")) {
+      const note = el.querySelector<HTMLElement>("[data-note-text]");
+      if (!note) continue;
+      const sticker = this.machine.stickers.find((s) => s.id === el.dataset.id);
+      if (!sticker) continue;
+      const editing = el.dataset.id === id;
+      const text = sticker.text ?? "";
+
+      if (editing) {
+        note.contentEditable = "true";
+        note.removeAttribute("data-rendered");
+        // Editing shows the raw Markdown source, always plain text.
+        note.classList.add("whitespace-pre-wrap", "font-mono", "text-[12px]");
+        if (note.dataset.editing !== text) {
+          note.textContent = text;
+          note.dataset.editing = text;
+        }
+        if (this.editingStarted !== el.dataset.id) {
+          this.editingStarted = el.dataset.id ?? null;
+          note.focus();
+          const range = document.createRange();
+          range.selectNodeContents(note);
+          range.collapse(false);
+          const sel = window.getSelection();
+          sel?.removeAllRanges();
+          sel?.addRange(range);
+        }
+      } else {
+        note.contentEditable = "false";
+        note.classList.remove("whitespace-pre-wrap", "font-mono", "text-[12px]");
+        delete note.dataset.editing;
+        if (this.editingStarted === el.dataset.id) this.editingStarted = null;
+        // Idle notes render their Markdown source.
+        if (note.dataset.rendered !== text) {
+          note.innerHTML = renderMarkdown(text);
+          note.dataset.rendered = text;
+        }
+      }
+    }
+  }
+
+  private noteStyle(s: Sticker) {
+    const w = s.w ?? NOTE_DEFAULT_W;
+    const h = s.h ?? NOTE_DEFAULT_H;
+    return [
+      `left:${s.x * 100}%`,
+      `top:${s.y * 100}%`,
+      `width:${w}px`,
+      `height:${h}px`,
+      `--note-bg:${swatch(s.color ?? "paper")}`,
+      `--note-ink:${inkSwatch(s.ink ?? "ink")}`,
+    ].join(";");
+  }
+
+  render() {
+    const m = this.machine;
+    if (!m) return nothing;
+
+    // Two stacked layers: notes on the desk sit behind the windows. The desk
+    // (#desktop) is z-1, so z-0 puts these under it (but over the z-0 wallpaper,
+    // which comes earlier in the DOM). Notes marked on-top float above the
+    // windows at z-[70], still under the dock.
+    const behind = m.stickers.filter((s) => !s.onTop);
+    const front = m.stickers.filter((s) => s.onTop);
+
+    return html`
+      <div class="pointer-events-none absolute inset-x-0 top-0 z-0 overflow-hidden"
+        style="height:calc(100% - var(--k-dock-h))" aria-hidden="false">
+        ${behind.map((s) => this.renderNote(s))}
+      </div>
+      <div class="pointer-events-none absolute inset-0 z-[70] overflow-hidden"
+        style="height:calc(100% - var(--k-dock-h))" aria-hidden="false">
+        ${front.map((s) => this.renderNote(s))}
+      </div>
+    `;
+  }
+
+  private renderNote(s: Sticker) {
+    const editing = this.machine.editingId === s.id;
+    return html`
+      <div data-sticker data-id=${s.id} ?data-pinned=${s.pinned} ?data-on-top=${s.onTop}
+        class="group pointer-events-auto absolute"
+        style=${this.noteStyle(s)}>
+        <div class="note-glass flex h-full w-full flex-col overflow-hidden rounded-[10px] border border-black/10 px-3.5 pb-3.5 pt-2.5 shadow-window-focus"
+          style=${`--note-bg:${swatch(s.color ?? "paper")}; color:var(--note-ink)`}>
+          <div class="mb-1.5 flex shrink-0 items-center justify-between">
+            <span class="flex items-center gap-1 text-[10px] font-medium uppercase tracking-wide text-black/35">
+              ${s.pinned ? pinGlyph("solid") : nothing}
+            </span>
+            <div class="flex items-center gap-0.5 transition-opacity duration-120 ${editing ? "opacity-100" : "opacity-0 group-hover:opacity-100"}">
+              <button type="button" data-top=${s.id}
+                aria-label=${s.onTop ? "Lower note behind windows" : "Bring note above windows"}
+                title=${s.onTop ? "Cancel top" : "Bring to top"}
+                class="flex h-4 w-4 items-center justify-center rounded-chip ${s.onTop ? "text-black/70" : "text-black/40"} hover:bg-black/10 hover:text-black/80">
+                ${topGlyph(!!s.onTop)}
+              </button>
+              <button type="button" data-git aria-label="Note git settings" title="Git sync of notes"
+                class="flex h-4 w-4 items-center justify-center rounded-chip text-black/40 hover:bg-black/10 hover:text-black/80">
+                ${gitGlyph()}
+              </button>
+              <button type="button" data-pin=${s.id}
+                aria-label=${s.pinned ? "Unpin note" : "Pin note"} title=${s.pinned ? "Unpin" : "Pin in place"}
+                class="flex h-4 w-4 items-center justify-center rounded-chip ${s.pinned ? "text-black/70" : "text-black/40"} hover:bg-black/10 hover:text-black/80">
+                ${pinGlyph(s.pinned ? "solid" : "line")}
+              </button>
+              <button type="button" data-delete=${s.id} aria-label="Delete note" title="Delete"
+                class="flex h-4 w-4 items-center justify-center rounded-chip text-black/40 hover:bg-black/10 hover:text-black/80">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" class="h-2.5 w-2.5"><path d="M7 7l10 10M17 7L7 17" /></svg>
+              </button>
+            </div>
+          </div>
+          ${editing ? html`
+            <div class="mb-2 shrink-0 rounded-md bg-black/5 px-2 py-1.5">
+              <div class="mb-1 flex items-center gap-1.5">
+                <span class="w-6 shrink-0 text-[9px] font-medium uppercase tracking-wide text-black/40">Paper</span>
+                <div class="flex flex-wrap items-center gap-1">
+                  ${NOTE_COLORS.map((c) => html`
+                    <button type="button" data-note-color=${c.id} data-sticker-id=${s.id}
+                      aria-label=${c.label} title=${c.label}
+                      class="h-3.5 w-3.5 rounded-full border ${ (s.color ?? "paper") === c.id ? "border-black/60 ring-1 ring-black/30" : "border-black/15" }"
+                      style=${`background:${swatch(c.id)}`}></button>
+                  `)}
+                </div>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <span class="w-6 shrink-0 text-[9px] font-medium uppercase tracking-wide text-black/40">Ink</span>
+                <div class="flex flex-wrap items-center gap-1">
+                  ${NOTE_INKS.map((c) => html`
+                    <button type="button" data-note-ink=${c.id} data-sticker-id=${s.id}
+                      aria-label=${c.label} title=${c.label}
+                      class="h-3.5 w-3.5 rounded-full border ${ (s.ink ?? "ink") === c.id ? "border-black/60 ring-1 ring-black/30" : "border-black/15" }"
+                      style=${`background:${inkSwatch(c.id)}`}></button>
+                  `)}
+                </div>
+              </div>
+            </div>
+          ` : nothing}
+          <div data-note-text contenteditable=${editing ? "true" : "false"} spellcheck="false"
+            class="md-body min-h-0 flex-1 overflow-auto break-words text-[13px] leading-relaxed outline-none ${editing ? "whitespace-pre-wrap font-mono text-[12px]" : s.pinned ? "cursor-default" : "cursor-grab"}"></div>
+          <span data-resize aria-label="Resize note" title="Resize"
+            class="absolute bottom-0 right-0 h-4 w-4 cursor-nwse-resize ${s.pinned ? "" : "opacity-0 group-hover:opacity-100"} transition-opacity duration-120">
+            <svg viewBox="0 0 16 16" class="h-4 w-4 text-black/25" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M5 13L13 5M9 13l4-4" /></svg>
+          </span>
+        </div>
+      </div>
+    `;
+  }
+}
+
+if (!customElements.get("liteos-stickers")) customElements.define("liteos-stickers", LiteOSStickers);
+
+declare global {
+  interface HTMLElementTagNameMap {
+    "liteos-stickers": LiteOSStickers;
+  }
+}

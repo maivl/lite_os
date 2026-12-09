@@ -267,7 +267,8 @@ export class LiteOSTerminal extends LiteElement {
 
     return html`
       <div
-        class="animate-window-in absolute flex flex-col overflow-hidden bg-surface ${frame} ${this.isHidden ? "pointer-events-none invisible" : ""}"
+        data-window
+        class="animate-window-in absolute flex flex-col overflow-hidden bg-surface ${frame} ${this.isHidden ? "pointer-events-none invisible" : "pointer-events-auto"}"
         role="dialog"
         aria-label="Terminal, Alpine Linux"
         aria-hidden=${this.isHidden ? "true" : "false"}

@@ -115,7 +115,10 @@ body {
 
 #app { position: fixed; inset: 0; display: flex; flex-direction: column; height: 100dvh; }
 
-#desktop { position: relative; flex: 1; min-height: 0; z-index: 1; overflow: hidden; }
+/* The desk itself lets clicks through to the notes drawn beneath the windows
+   (see liteos-stickers). The terminal window re-enables pointer events on its
+   own box, so only empty desk is transparent. */
+#desktop { position: relative; flex: 1; min-height: 0; z-index: 1; overflow: hidden; pointer-events: none; }
 
 /* Desk: one flat tone. */
 .kde-wallpaper {
@@ -146,6 +149,7 @@ body {
    element into the light DOM, and that element is laid out by its parent —
    the same DOM tree the components replace. */
 liteos-terminal,
+liteos-stickers,
 liteos-dock,
 liteos-settings,
 liteos-boot { display: contents; }
@@ -207,6 +211,75 @@ lion-radio .choice-field__graphic-container { display: none; }
 lion-radio .choice-field__label { display: block; min-width: 0; flex: 1; }
 lion-radio .choice-field__help-text,
 lion-radio lion-validation-feedback { display: none; }
+
+/* ── Desktop stickers ───────────────────────────────────── */
+/* An empty note shows a hint instead of a blank sheet. `:empty` has to see
+   through the whitespace Lit may leave, so the node is managed imperatively
+   (see liteos-stickers) and stays truly empty until someone types. */
+[data-note-text]:empty::before {
+  content: "Double-click to write…";
+  color: oklch(0.55 0 0 / 0.7);
+  pointer-events: none;
+}
+[data-note-text][contenteditable="true"]:empty::before { content: ""; }
+
+/* While a dragged note is aligned with a neighbour, ring it so the snap is
+   felt, not just seen. */
+[data-sticker][data-snapped] > div {
+  box-shadow: 0 0 0 2px var(--k-accent), var(--k-elev-window-focus);
+}
+[data-sticker][data-pinned] { cursor: default; }
+
+/* Frosted paper. Real translucency comes from backdrop-filter, not opacity:
+   `opacity: .9` on the note faded its text too, which read as "not applied". */
+.note-glass {
+  background: color-mix(in oklab, var(--note-bg) 82%, transparent);
+  backdrop-filter: blur(6px) saturate(1.05);
+  -webkit-backdrop-filter: blur(6px) saturate(1.05);
+}
+@supports not (backdrop-filter: blur(6px)) {
+  .note-glass { background: var(--note-bg); }
+}
+
+/* Markdown rendered inside an idle note. Sized to read at note scale; the
+   note's own 13px body is the base, these just add rhythm. */
+.md-body > :first-child { margin-top: 0; }
+.md-body > :last-child { margin-bottom: 0; }
+.md-body .md-p { margin: 0 0 0.5em; }
+.md-body .md-h { margin: 0.55em 0 0.35em; font-weight: 600; line-height: 1.3; }
+.md-body h1.md-h { font-size: 1.3em; }
+.md-body h2.md-h { font-size: 1.18em; }
+.md-body h3.md-h { font-size: 1.08em; }
+.md-body h4.md-h, .md-body h5.md-h, .md-body h6.md-h { font-size: 1em; }
+.md-body .md-list { margin: 0 0 0.5em; padding-left: 1.25em; }
+.md-body .md-list li { margin: 0.15em 0; }
+.md-body ul.md-list { list-style: disc; }
+.md-body ol.md-list { list-style: decimal; }
+.md-body .md-quote {
+  margin: 0 0 0.5em;
+  padding-left: 0.7em;
+  border-left: 2px solid oklch(0.25 0 0 / 0.2);
+  color: oklch(0.4 0 0);
+}
+.md-body .md-hr { margin: 0.6em 0; border: 0; border-top: 1px solid oklch(0.25 0 0 / 0.18); }
+.md-body code {
+  font-family: ui-monospace, "Cascadia Code", monospace;
+  font-size: 0.9em;
+  padding: 0.05em 0.3em;
+  border-radius: 4px;
+  background: oklch(0.25 0 0 / 0.08);
+}
+.md-body .md-pre {
+  margin: 0 0 0.5em;
+  padding: 0.5em 0.6em;
+  border-radius: 6px;
+  overflow: auto;
+  background: oklch(0.25 0 0 / 0.08);
+}
+.md-body .md-pre code { padding: 0; background: none; font-size: 0.88em; }
+.md-body a { color: oklch(0.45 0.13 250); text-decoration: underline; text-underline-offset: 2px; }
+.md-body strong { font-weight: 600; }
+.md-body .md-hl { border-radius: 2px; padding: 0 1px; }
 
 /* Keyboard focus is part of the surface, never removed. */
 .u-focus:focus-visible {

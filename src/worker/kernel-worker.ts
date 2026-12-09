@@ -53,7 +53,14 @@ let vm: Vm | null = null;
 const ptys = new Map<string, Pty>();
 
 /** The kernel as an instance: spawn() lives on KernelInstance, not on the handle type. */
-type Spawnable = { spawn(file?: string, args?: readonly string[], opts?: { cols?: number; rows?: number }): Promise<Pty> };
+type Spawnable = {
+  spawn(file?: string, args?: readonly string[], opts?: { cols?: number; rows?: number }): Promise<Pty>;
+  exec(
+    file: string,
+    args?: readonly string[],
+    opts?: { cwd?: string; input?: string | Uint8Array; timeout?: number },
+  ): Promise<{ stdout: string; stderr: string; exitCode: number | null }>;
+};
 const instance = (): Spawnable | null => vm as unknown as Spawnable | null;
 
 /** Read a pty's output stream until it ends, forwarding every chunk. */
@@ -177,6 +184,26 @@ ctx.addEventListener("message", async (event: MessageEvent) => {
     case "pty-input": {
       const pty = ptys.get(msg.id);
       if (pty) pty.write(msg.data);
+      break;
+    }
+
+    case "exec": {
+      // Run a shell command in the guest and return what it printed. Used by the
+      // notes' git integration: the guest owns the filesystem, so git must run
+      // there. A request id ties the reply to its promise on the page side.
+      const id: string = msg.id;
+      try {
+        const inst = instance();
+        if (!inst) throw new Error("VM not running");
+        const res = await inst.exec("/bin/sh", ["-c", String(msg.command)], {
+          cwd: msg.cwd,
+          input: msg.input,
+          timeout: msg.timeout,
+        });
+        ctx.postMessage({ type: "exec-result", id, ok: true, result: res });
+      } catch (err) {
+        ctx.postMessage({ type: "exec-result", id, ok: false, message: String((err as Error)?.message ?? err) });
+      }
       break;
     }
 

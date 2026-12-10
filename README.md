@@ -5,6 +5,7 @@ A lightweight browser-based Linux system built on [unkernel](https://unkernel.de
 ## Features
 
 - **Alpine Linux only** — streamlined, minimal, fast boot
+- **Works offline** — a service worker precaches the app, kernel WASM and root filesystem on first visit
 - **Wisp Networking** — official WebSocket-based proxy backend for real TCP/UDP in the browser
 - **Tailscale VPN** — mesh VPN with WireGuard, runs as JavaScript inside the SDK
 - **Cloud Incremental Backup** — layered storage architecture:
@@ -135,6 +136,20 @@ unkernel's snapshot API captures the entire guest state (memory + CPU + devices 
 - `encodeSnapshot(snap)` → compact `Uint8Array` (free pages omitted)
 - `decodeSnapshot(data)` → restore spec for `createKernel({ restore })`
 - Stored in OPFS locally, optionally backed up to cloud
+
+### Offline
+
+`npm run build` emits `/sw.js` with every file of that build listed for
+precaching: the HTML shell, hashed JS/CSS, the kernel and GPU WASM, and
+`alpine.erofs`. One online visit installs them all, after which the app and the
+guest boot with no network.
+
+The root filesystem is read with HTTP Range requests and the SDK requires a real
+`206` with `Content-Range` and a stable `ETag`. The worker keeps the full image
+and answers each range from it, instead of caching the partial responses.
+
+Networking (Wisp and Tailscale) still needs a live connection; offline means the
+local machine runs, not that its traffic does.
 
 ## Requirements
 

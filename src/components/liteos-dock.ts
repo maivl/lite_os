@@ -2,7 +2,7 @@ import { html, nothing } from "lit";
 import { MachineElement } from "./machine-element";
 import type { Machine } from "../machine";
 import { filesGlyph, kickoffMark, networkGlyph, peekGlyph, terminalGlyph } from "./icons";
-import { stickerGlyph, gitGlyph } from "./sticker-icons";
+import { stickerGlyph, gitGlyph, gridGlyph } from "./sticker-icons";
 import { labelOf, toneOf } from "../status";
 
 interface MenuItem {
@@ -113,6 +113,12 @@ export class LiteOSDock extends MachineElement {
           icon: stickerGlyph(),
           action: () => m.newNote(),
         },
+        {
+          label: "Arrange notes",
+          hint: "Spread them in a grid",
+          icon: gridGlyph(),
+          action: () => m.arrangeNotesGrid(),
+        },
       ],
     };
     this.requestUpdate();
@@ -144,6 +150,8 @@ export class LiteOSDock extends MachineElement {
       case "stickers":
         return [
           { label: "New note", action: () => m.newNote() },
+          { label: "Arrange: spread out", action: () => m.arrangeNotesGrid(), disabled: !m.deskNotes.length },
+          { label: "Arrange: stack top-right", action: () => m.stackNotesCorner(), disabled: !m.deskNotes.length },
           { label: "Notes git settings…", action: () => m.toggleNoteGit() },
           { label: "Push all notes", action: () => void m.gitSyncAll(), disabled: m.gitBusy || !m.git.repoPath.trim() },
         ];

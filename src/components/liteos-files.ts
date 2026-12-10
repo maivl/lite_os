@@ -35,7 +35,7 @@ export class LiteOSFiles extends WindowElement {
     this.addEventListener("click", this.onClick);
     this.addEventListener("contextmenu", this.onContextMenu);
     this.addEventListener("dblclick", this.onDoubleClick);
-    this.addEventListener("change", this.onChange);
+    this.addEventListener("focusout", this.onRenameBlur);
     this.addEventListener("keydown", this.onKeyDown);
     this.addEventListener("dragenter", this.onDragEnter);
     this.addEventListener("dragover", this.onDragOver);
@@ -48,7 +48,7 @@ export class LiteOSFiles extends WindowElement {
     this.removeEventListener("click", this.onClick);
     this.removeEventListener("contextmenu", this.onContextMenu);
     this.removeEventListener("dblclick", this.onDoubleClick);
-    this.removeEventListener("change", this.onChange);
+    this.removeEventListener("focusout", this.onRenameBlur);
     this.removeEventListener("keydown", this.onKeyDown);
     this.removeEventListener("dragenter", this.onDragEnter);
     this.removeEventListener("dragover", this.onDragOver);
@@ -185,12 +185,19 @@ export class LiteOSFiles extends WindowElement {
     });
   }
 
-  private onChange = async (e: Event) => {
+  /**
+   * Leaving the field commits the rename. `change` alone was not enough: it only
+   * fires when the value differs, so clicking elsewhere without editing left the
+   * input on screen forever. Escape cancels first, and its null state makes this
+   * a no-op. focusout bubbles, unlike blur.
+   */
+  private onRenameBlur = async (e: FocusEvent) => {
     const input = e.target as HTMLInputElement;
-    if (!input.matches("[data-rename-input]")) return;
+    if (!input.matches?.("[data-rename-input]")) return;
     const name = this.renaming;
+    if (!name) return;
     this.renaming = null;
-    if (name) await this.machine.filesRename(name, input.value);
+    await this.machine.filesRename(name, input.value);
     this.requestUpdate();
   };
 

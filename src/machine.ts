@@ -570,8 +570,10 @@ export class Machine extends EventTarget {
     const ordered = deskNotes.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
     const n = ordered.length;
 
-    // Pick the largest scale (1 = default size) whose grid fits the desk.
-    const colsFor = (w: number) => Math.max(1, Math.floor((availW + gap) / (w + gap)));
+    // Pick the largest scale (1 = default size) whose grid fits the desk. Never
+    // ask for more columns than there are notes, or two notes on a wide screen
+    // would sit in the first two of four slots and still look bunched up.
+    const colsFor = (w: number) => Math.max(1, Math.min(n, Math.floor((availW + gap) / (w + gap))));
     const rowsFor = (cols: number) => Math.ceil(n / cols);
     let scale = 1;
     while (scale > 0.55) {
@@ -586,16 +588,20 @@ export class Machine extends EventTarget {
     const w = Math.max(NOTE_MIN_W, Math.round(NOTE_DEFAULT_W * scale));
     const h = Math.max(NOTE_MIN_H, Math.round(NOTE_DEFAULT_H * scale));
     const cols = colsFor(w);
+    const rows = rowsFor(cols);
 
-    // Centre the block horizontally so the arrangement looks composed.
+    // Centre the block so the arrangement reads as one composed group rather
+    // than a pile shoved into a corner.
     const usedW = cols * w + (cols - 1) * gap;
     const startX = margin + Math.max(0, (availW - usedW) / 2);
+    const usedH = rows * h + (rows - 1) * gap;
+    const startY = margin + Math.max(0, (availH - usedH) / 2);
 
     const laid = ordered.map((s, i) => {
       const col = i % cols;
       const row = Math.floor(i / cols);
       const left = Math.min(startX + col * (w + gap), Math.max(0, dw - w));
-      const top = Math.min(margin + row * (h + gap), Math.max(0, dh - h));
+      const top = Math.min(startY + row * (h + gap), Math.max(0, dh - h));
       return { ...s, w, h, x: left / dw, y: top / dh, z: i + 1 };
     });
 

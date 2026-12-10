@@ -5,8 +5,7 @@ import type { Machine } from "../machine";
 import { WISP_CHOICES, wispUrlOf } from "../network";
 import { noteFilename } from "../git-settings";
 import { labelOf, toneOf } from "../status";
-import { checkGlyph } from "./icons";
-import { gridGlyph, stackGlyph } from "./sticker-icons";
+import { checkGlyph, networkGlyph } from "./icons";
 import { closeButton, popoverPanel } from "./ui";
 
 /**
@@ -73,8 +72,6 @@ export class LiteOSSettings extends MachineElement {
       case "login": m.openTsLogin(); this.opened = true; this.requestUpdate(); break;
       case "logout": void m.logoutTailscale(); break;
       case "restart": m.restart(); break;
-      case "arrange-grid": m.arrangeNotesGrid(); break;
-      case "arrange-stack": m.stackNotesCorner(); break;
       case "restore-note": {
         const id = btn.dataset.id;
         if (id) m.restoreSticker(id);
@@ -134,7 +131,7 @@ export class LiteOSSettings extends MachineElement {
     const pending = current !== m.bootedWisp;
 
     const header = html`
-      <span class="h-1.5 w-1.5 shrink-0 rounded-full" style=${`background:${toneOf(ts.state)}`}></span>
+      <span class="flex h-5 w-5 shrink-0 items-center justify-center text-muted [&_svg]:h-[18px] [&_svg]:w-[18px]">${networkGlyph(toneOf(ts.state))}</span>
       <span class="flex-1 text-[13px] font-medium text-ink">Network</span>
       <span class="rounded-chip bg-raised px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wide text-muted">${labelOf[ts.state]}</span>
       ${closeButton({ label: "Close network panel" })}
@@ -174,27 +171,6 @@ export class LiteOSSettings extends MachineElement {
             </lion-button>
           </div>
         ` : nothing}
-      </section>
-
-      <div class="flex items-baseline justify-between border-t border-line px-4 pb-1 pt-3.5">
-        <span class="text-[12px] font-medium text-ink">Notes on the desk</span>
-        <span class="font-mono text-[10px] text-subtle">${m.deskNotes.length} note${m.deskNotes.length === 1 ? "" : "s"}</span>
-      </div>
-
-      <section class="flex flex-col gap-2 px-4 pb-4 pt-1.5">
-        <div class="flex items-center gap-2">
-          <lion-button data-action="arrange-grid" ?disabled=${!m.deskNotes.length}
-            class="flex h-8 flex-1 items-center justify-center gap-1.5 rounded-control border border-line px-2.5 text-[12px] font-medium text-muted transition-colors duration-120 hover:border-line-strong hover:bg-raised hover:text-ink disabled:cursor-default disabled:opacity-40">
-            ${gridGlyph()}<span>Spread out</span>
-          </lion-button>
-          <lion-button data-action="arrange-stack" ?disabled=${!m.deskNotes.length}
-            class="flex h-8 flex-1 items-center justify-center gap-1.5 rounded-control border border-line px-2.5 text-[12px] font-medium text-muted transition-colors duration-120 hover:border-line-strong hover:bg-raised hover:text-ink disabled:cursor-default disabled:opacity-40">
-            ${stackGlyph()}<span>Stack top-right</span>
-          </lion-button>
-        </div>
-        <p class="text-[11px] leading-relaxed text-subtle">
-          Spread out lays notes in a grid; Stack piles them in the top-right corner. Both keep creation order as the stacking order.
-        </p>
       </section>
 
       ${this.renderArchive()}

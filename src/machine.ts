@@ -408,8 +408,10 @@ export class Machine extends EventTarget {
   }
   toggleTask(): void {
     this._peekSaved = null;
-    if (this._winState === "closed") { location.reload(); return; }
-    this._winState = this._winState === "minimized" ? "maximized" : "minimized";
+    // Closed is just a hidden window: the machine keeps running, so reopening
+    // shows the same sessions instead of reloading the page to get a new VM.
+    const away = this._winState === "minimized" || this._winState === "closed";
+    this._winState = away ? "maximized" : "minimized";
     this.changed();
   }
   /**
@@ -435,13 +437,12 @@ export class Machine extends EventTarget {
     this._filesOpen = false;
     this.changed();
   }
+  /**
+   * Close the window without ending the machine: the VM, its console and every
+   * pty stay alive, so the dock button brings the same session back. Ending the
+   * machine for real is the explicit "Restart session" action.
+   */
   closeMachine(): void {
-    for (const tab of this._tabs) {
-      if (tab.kind === "pty" && this.attached.has(tab.id)) this.worker?.postMessage({ type: "pty-close", id: tab.id });
-    }
-    this.attached.clear();
-    this._tabs = [{ id: CONSOLE_ID, kind: "console", title: "Console", pending: false }];
-    this._activeId = CONSOLE_ID;
     this._winState = "closed";
     this.changed();
   }
@@ -483,14 +484,25 @@ export class Machine extends EventTarget {
     return note.id;
   }
 
-  /** Dock button: drop a new note straight away, cycling through paper colours. */
-  newNote(): string {
+  /**
+   * Drop a new note, cycling through paper colours. Without a spot it lands on
+   * a golden-angle ring so successive drops spread out; the desktop menu passes
+   * the right-click point so the note opens under the cursor.
+   */
+  newNote(at?: { x: number; y: number }): string {
     const n = this._stickers.length;
     const color = NOTE_COLORS[n % NOTE_COLORS.length].id;
-    const ring = 0.09 + (n % 6) * 0.055;
-    const angle = n * 2.399963; // golden angle: spreads successive drops
-    const x = Math.min(0.82, Math.max(0.18, 0.5 + Math.cos(angle) * ring));
-    const y = Math.min(0.78, Math.max(0.2, 0.46 + Math.sin(angle) * ring));
+    let x: number;
+    let y: number;
+    if (at) {
+      x = at.x;
+      y = at.y;
+    } else {
+      const ring = 0.09 + (n % 6) * 0.055;
+      const angle = n * 2.399963; // golden angle: spreads successive drops
+      x = Math.min(0.82, Math.max(0.18, 0.5 + Math.cos(angle) * ring));
+      y = Math.min(0.78, Math.max(0.2, 0.46 + Math.sin(angle) * ring));
+    }
     const id = this.addNote(color, x, y);
     this.editSticker(id);
     return id;

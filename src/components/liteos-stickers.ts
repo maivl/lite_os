@@ -14,7 +14,7 @@ import {
   type NoteInk,
   type Sticker,
 } from "../stickers";
-import { pinGlyph, topGlyph, trashGlyph, archiveGlyph, docGlyph } from "./sticker-icons";
+import { pinGlyph, topGlyph, trashGlyph, archiveGlyph, stickerGlyph, gridGlyph, stackGlyph, gitGlyph } from "./sticker-icons";
 import { noteFilename } from "../git-settings";
 import { applyMarkdown } from "./markdown-view";
 
@@ -557,14 +557,44 @@ export class LiteOSStickers extends MachineElement {
     }
   };
 
-  /** Close the desk menu when its one item is chosen. */
+  /** Run a desk-menu entry: the menu closes first, then the action fires. */
   private onDeskMenuClick = (e: Event) => {
     const btn = (e.target as HTMLElement).closest<HTMLElement>("[data-desk-menu-item]");
     if (!btn) return;
-    // The item is a placeholder for now: it closes the menu and does nothing else.
+    const id = btn.dataset.deskMenuItem;
+    // The note lands where the cursor is as the item is clicked. A keyboard
+    // activation reports (0,0), so fall back to the point the menu opened at.
+    const click = e as MouseEvent;
+    const at = click.clientX || click.clientY ? { x: click.clientX, y: click.clientY } : this.deskMenu;
     this.deskMenu = null;
     this.requestUpdate();
+    const m = this.machine;
+    if (!m) return;
+    switch (id) {
+      case "new-note": m.newNote(at ? this.noteSpotAt(at) : undefined); break;
+      case "arrange-grid": m.arrangeNotesGrid(); break;
+      case "arrange-stack": m.stackNotesCorner(); break;
+      case "notes-git": m.toggleNoteGit(); break;
+      case "push-notes": void m.gitSyncAll(); break;
+    }
   };
+
+  /**
+   * Turn a screen point into the fraction a note is placed by, so the cursor
+   * lands inside the note's text area rather than on its top-left border: the
+   * card is offset up-left from the click to clear the note's padding.
+   * Clamped so the whole card stays on the desk.
+   */
+  private noteSpotAt(at: { x: number; y: number }): { x: number; y: number } {
+    const desk = this.deskRect();
+    if (!desk || !desk.width || !desk.height) return { x: 0.5, y: 0.4 };
+    const maxX = Math.max(0, 1 - NOTE_DEFAULT_W / desk.width);
+    const maxY = Math.max(0, 1 - NOTE_DEFAULT_H / desk.height);
+    return {
+      x: Math.min(maxX, Math.max(0, (at.x - desk.left - 24) / desk.width)),
+      y: Math.min(maxY, Math.max(0, (at.y - desk.top - 48) / desk.height)),
+    };
+  }
 
   private onDblClick = (e: Event) => {
     const el = (e.target as HTMLElement).closest<HTMLElement>("[data-sticker]");
@@ -771,18 +801,39 @@ export class LiteOSStickers extends MachineElement {
     `;
   }
 
-  /** The bare-desk context menu: one placeholder action for now. */
+  /** The bare-desk context menu, grouped: create, arrange, notes sync. */
   private renderDeskMenu() {
     if (!this.deskMenu) return nothing;
     const { x, y } = this.deskMenu;
+    const m = this.machine;
+    const hasNotes = m.deskNotes.length > 0;
+    const item = (id: string, icon: unknown, label: string, disabled = false) => html`
+      <button type="button" role="menuitem" data-desk-menu-item=${id} ?disabled=${disabled}
+        class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12px] transition-colors duration-120 ${disabled ? "cursor-default text-subtle" : "text-ink hover:bg-raised"}">
+        ${icon}<span>${label}</span>
+      </button>
+    `;
+    const group = (title: string, items: unknown) => html`
+      <div role="group" aria-label=${title}>
+        <div class="px-3 pb-0.5 pt-1.5 text-[10px] font-medium uppercase tracking-wide text-subtle">${title}</div>
+        ${items}
+      </div>
+    `;
     return html`
       <div role="menu" aria-label="Desktop" data-desk-menu
-        class="pointer-events-auto fixed z-[320] min-w-[188px] overflow-hidden rounded-panel border border-line bg-surface py-1 shadow-popup"
+        class="pointer-events-auto fixed z-[320] min-w-[198px] overflow-hidden rounded-panel border border-line bg-surface py-1 shadow-popup"
         style=${`left:${x}px; top:${y}px`}>
-        <button type="button" role="menuitem" data-desk-menu-item="new-text"
-          class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12px] text-ink transition-colors duration-120 hover:bg-raised">
-          ${docGlyph()}<span>New text file</span>
-        </button>
+        ${group("Create", item("new-note", stickerGlyph(), "New note"))}
+        <div class="my-1 h-px bg-line" role="separator"></div>
+        ${group("Arrange", html`
+          ${item("arrange-grid", gridGlyph(), "Spread out in a grid", !hasNotes)}
+          ${item("arrange-stack", stackGlyph(), "Stack in corner", !hasNotes)}
+        `)}
+        <div class="my-1 h-px bg-line" role="separator"></div>
+        ${group("Notes", html`
+          ${item("notes-git", gitGlyph(), "Notes git settings…")}
+          ${item("push-notes", stickerGlyph(), "Push all notes", m.gitBusy || !m.git.repoPath.trim())}
+        `)}
       </div>
     `;
   }

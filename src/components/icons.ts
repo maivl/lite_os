@@ -21,9 +21,12 @@ export const kickoffMark = () => svg`<svg viewBox="0 0 24 24" fill="none" aria-h
   <rect x="13.5" y="13.5" width="8" height="8" rx="1.5" stroke="var(--k-accent)" stroke-width="1.5" />
 </svg>`;
 
-export const networkGlyph = (tone: string) => svg`<svg viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linejoin="round" class="h-5 w-5" aria-hidden="true">
-  <path d="M12 3l9 4.5v9L12 21 3 16.5V7.5L12 3z" stroke="currentColor" class="opacity-55" />
-  <circle cx="12" cy="12" r="2.5" fill=${tone} stroke="none" />
+/** A globe with a status-coloured dot: the network / tailnet indicator. */
+export const networkGlyph = (tone: string) => svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="h-5 w-5" aria-hidden="true">
+  <circle cx="12" cy="12" r="8.5" class="opacity-55" />
+  <path d="M3.5 12h17" class="opacity-55" />
+  <path d="M12 3.5c2.4 2.3 3.6 5.2 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.2-3.6-8.5S9.6 5.8 12 3.5z" class="opacity-55" />
+  <circle cx="18.5" cy="18.5" r="3" fill=${tone} stroke="var(--k-surface)" stroke-width="1.2" />
 </svg>`;
 
 export const leaderGlyph = () => svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="h-2.5 w-2.5"><path d="M8 8l3 3-3 3" /><path d="M12.5 14h3.5" /></svg>`;

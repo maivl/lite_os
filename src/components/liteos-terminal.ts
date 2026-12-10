@@ -216,7 +216,7 @@ export class LiteOSTerminal extends WindowElement {
                 ${maximized ? restoreGlyph() : maxGlyph()}
               </lion-button>
             `}
-            ${closeButton({ action: "close-machine", label: "Close, end the machine", variant: "titlebar" })}
+            ${closeButton({ action: "close-machine", label: "Close window, machine keeps running", variant: "titlebar" })}
           </div>
         </div>
 

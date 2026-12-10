@@ -180,9 +180,9 @@ export function createNote(color: NoteColor, x: number, y: number, z?: number, o
     color,
     ink: "ink",
     pinned: false,
-    // A brand-new note comes to the top so it is visible and writable even
-    // over a maximized terminal; "cancel top" sends it back to the desk.
-    onTop: true,
+    // A new note lands on the desk like any other; "bring to top" lifts it
+    // over the windows when the user wants it there.
+    onTop: false,
     w: NOTE_DEFAULT_W,
     h: NOTE_DEFAULT_H,
     z,

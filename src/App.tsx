@@ -1,6 +1,7 @@
 import { onCleanup, onMount } from "solid-js";
 import { Machine } from "./machine";
 import { registerOffline } from "./offline";
+import { installContextMenuGuard } from "./context-menu";
 import "./lion-setup";
 import "./components/liteos-terminal";
 import "./components/liteos-stickers";
@@ -35,6 +36,7 @@ export function App() {
     syncTheme();
     mq.addEventListener("change", syncTheme);
     machine.addEventListener("change", onMachine);
+    const unguardContextMenu = installContextMenuGuard();
     // Boot after the worker can serve the distro image from its cache, so the
     // kernel's Range reads hit local bytes instead of racing install online.
     void registerOffline().finally(() => machine.start());
@@ -42,6 +44,7 @@ export function App() {
     onCleanup(() => {
       mq.removeEventListener("change", syncTheme);
       machine.removeEventListener("change", onMachine);
+      unguardContextMenu();
       machine.dispose();
     });
   });

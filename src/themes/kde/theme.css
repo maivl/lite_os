@@ -67,6 +67,8 @@
      centred. Offset is fixed at 10px/10px; a wide, low-alpha blur keeps it soft
      enough to read as lifted paper rather than a hard box. */
   --k-elev-note: 10px 10px 32px -2px oklch(0 0 0 / 0.1), 10px 10px 14px -6px oklch(0 0 0 / 0.05);
+  /* A card pulled out of the stack sits closer to the eye: a touch more lift. */
+  --k-elev-note-lifted: 10px 12px 38px -2px oklch(0 0 0 / 0.16), 10px 12px 16px -6px oklch(0 0 0 / 0.08);
   --k-elev-panel: 0 1px 2px 0 oklch(0 0 0 / 0.05);
   --k-elev-popup: 0 12px 28px -10px oklch(0 0 0 / 0.2), 0 2px 6px -2px oklch(0 0 0 / 0.08);
 
@@ -114,6 +116,7 @@
   --k-elev-window: 0 1px 3px 0 oklch(0 0 0 / 0.4), 0 1px 2px -1px oklch(0 0 0 / 0.4);
   --k-elev-window-focus: 0 6px 18px -4px oklch(0 0 0 / 0.5), 0 2px 6px -2px oklch(0 0 0 / 0.35);
   --k-elev-note: 10px 10px 36px -2px oklch(0 0 0 / 0.4), 10px 10px 16px -6px oklch(0 0 0 / 0.2);
+  --k-elev-note-lifted: 10px 12px 42px -2px oklch(0 0 0 / 0.5), 10px 12px 18px -6px oklch(0 0 0 / 0.28);
   --k-elev-panel: 0 1px 2px 0 oklch(0 0 0 / 0.3);
   --k-elev-popup: 0 14px 32px -10px oklch(0 0 0 / 0.6), 0 2px 6px -2px oklch(0 0 0 / 0.3);
 
@@ -306,6 +309,20 @@ lion-radio lion-validation-feedback { display: none; }
 }
 @supports not (backdrop-filter: blur(6px)) {
   .note-glass { background: var(--note-bg); }
+}
+
+/* Stacked notes fan out to the right of one another on the desk; hovering or
+   selecting one slides it clear to the LEFT so the whole card is readable while
+   the pile stays put. transform keeps this off the layout path. */
+.note-stacked {
+  transition: transform 180ms cubic-bezier(0.2, 0.7, 0.2, 1), box-shadow 180ms ease-out;
+}
+.note-stacked[data-peek] {
+  transform: translateX(var(--peek-x));
+  box-shadow: var(--k-elev-note-lifted);
+}
+@media (prefers-reduced-motion: reduce) {
+  .note-stacked { transition: none; }
 }
 
 /* Markdown rendered inside an idle note. Sized to read at note scale; the

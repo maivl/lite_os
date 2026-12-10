@@ -52,6 +52,8 @@ export interface Sticker {
   onTop?: boolean;
   /** Archived notes are off the desk; the .md file (if any) stays in the repo. */
   archived?: boolean;
+  /** Part of a stack (see stackNotesCorner); hover or click slides it clear. */
+  stacked?: boolean;
   /** Size in CSS px. */
   w?: number;
   h?: number;
@@ -122,6 +124,7 @@ function normalize(raw: unknown): Sticker | null {
     pinned: s.pinned === true,
     onTop: s.onTop === true,
     archived: s.archived === true,
+    stacked: s.stacked === true,
     w: clampNum(s.w, NOTE_MIN_W, NOTE_MAX_W, NOTE_DEFAULT_W),
     h: clampNum(s.h, NOTE_MIN_H, NOTE_MAX_H, NOTE_DEFAULT_H),
     z: Number.isFinite(Number(s.z)) ? Number(s.z) : undefined,

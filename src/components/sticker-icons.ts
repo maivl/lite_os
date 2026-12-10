@@ -56,6 +56,14 @@ export const archiveGlyph = () =>
     <path d="M10 12.5h4" />
   </svg>`;
 
+/** A plain sheet: "new text file" on the desktop menu. */
+export const docGlyph = () =>
+  svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" class="h-3.5 w-3.5" aria-hidden="true">
+    <path d="M6 3.5h7.5L18 8v12.5H6z" />
+    <path d="M13 3.5V8h5" />
+    <path d="M9 12h6M9 15.5h4" />
+  </svg>`;
+
 /** A 2×2 grid of tiles: "spread out" in the settings panel. */
 export const gridGlyph = () =>
   svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" class="h-4 w-4" aria-hidden="true">

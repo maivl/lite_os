@@ -497,7 +497,8 @@ export class Machine extends EventTarget {
   }
 
   moveSticker(id: string, x: number, y: number): void {
-    this.commitStickers(this._stickers.map((s) => (s.id === id ? { ...s, x, y } : s)));
+    // Dragging a card out of the pile makes it a loose note again.
+    this.commitStickers(this._stickers.map((s) => (s.id === id ? { ...s, x, y, stacked: false } : s)));
   }
 
   updateNote(id: string, patch: Partial<Pick<Sticker, "text" | "color" | "ink">>): void {
@@ -605,13 +606,16 @@ export class Machine extends EventTarget {
       return { ...s, w, h, x: left / dw, y: top / dh, z: i + 1 };
     });
 
-    this.commitStickers([...laid, ...this._stickers.filter((s) => s.archived)]);
+    this.commitStickers([...this.clearStacked(laid), ...this._stickers.filter((s) => s.archived)]);
   }
 
   /**
    * Stack every note in the top-right corner as a pile: right edges line up
    * with the corner, each older note steps down-left a little so a strip of
    * every card shows. z follows creation order, so the newest is on top.
+   *
+   * Every note is flagged `stacked`, which lets the view slide a hovered or
+   * selected card out to the left without touching the pile's geometry.
    */
   stackNotesCorner(): void {
     const deskNotes = this._stickers.filter((s) => !s.archived);
@@ -634,10 +638,15 @@ export class Machine extends EventTarget {
       const back = Math.min(maxOffset, (count - 1 - i) * step);
       const left = Math.max(0, Math.min(dw - w - rightInset, dw - w - rightInset - back));
       const top = Math.max(0, Math.min(dh - h, topInset + back));
-      return { ...s, x: left / dw, y: top / dh, z: i + 1 };
+      return { ...s, x: left / dw, y: top / dh, z: i + 1, stacked: true };
     });
 
     this.commitStickers([...stacked, ...this._stickers.filter((s) => s.archived)]);
+  }
+
+  /** Drop the stack flag once a note is moved by hand or the desk is re-laid out. */
+  private clearStacked(list: Sticker[]): Sticker[] {
+    return list.map((s) => (s.stacked ? { ...s, stacked: false } : s));
   }
 
   editSticker(id: string | null): void {

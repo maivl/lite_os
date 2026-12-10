@@ -14,7 +14,7 @@ import {
   type NoteInk,
   type Sticker,
 } from "../stickers";
-import { pinGlyph, topGlyph, trashGlyph, archiveGlyph } from "./sticker-icons";
+import { pinGlyph, topGlyph, trashGlyph, archiveGlyph, docGlyph } from "./sticker-icons";
 import { noteFilename } from "../git-settings";
 import { applyMarkdown } from "./markdown-view";
 
@@ -74,7 +74,7 @@ export class LiteOSStickers extends MachineElement {
 
   declare machine: Machine;
 
-  private drag: { id: string; dx: number; dy: number } | null = null;
+  private drag: { id: string; dx: number; dy: number; moved: boolean } | null = null;
   private resize: {
     id: string;
     startX: number;
@@ -101,6 +101,15 @@ export class LiteOSStickers extends MachineElement {
   private guideHost: HTMLDivElement | null = null;
   private guideV: HTMLDivElement[] = [];
   private guideH: HTMLDivElement[] = [];
+  /**
+   * Stacked cards slide out to the left while hovered, and stay out after a
+   * click. Hover and click are tracked separately so moving the cursor away
+   * from a clicked card does not snap it back; only a desk press does.
+   */
+  private hoverPeek: string | null = null;
+  private heldPeek: string | null = null;
+  /** Desktop right-click menu, positioned at the cursor. */
+  private deskMenu: { x: number; y: number } | null = null;
 
   connectedCallback() {
     super.connectedCallback();
@@ -116,6 +125,8 @@ export class LiteOSStickers extends MachineElement {
     window.addEventListener("pointermove", this.onPointerMove);
     window.addEventListener("pointerup", this.onPointerUp);
     window.addEventListener("pointercancel", this.onPointerUp);
+    window.addEventListener("contextmenu", this.onWindowContextMenu, true);
+    window.addEventListener("keydown", this.onWindowKeyDown);
   }
 
   disconnectedCallback() {
@@ -129,6 +140,8 @@ export class LiteOSStickers extends MachineElement {
     window.removeEventListener("pointermove", this.onPointerMove);
     window.removeEventListener("pointerup", this.onPointerUp);
     window.removeEventListener("pointercancel", this.onPointerUp);
+    window.removeEventListener("contextmenu", this.onWindowContextMenu, true);
+    window.removeEventListener("keydown", this.onWindowKeyDown);
     if (this.moveFrame) { cancelAnimationFrame(this.moveFrame); this.moveFrame = 0; }
     this.destroyGuides();
   }
@@ -192,8 +205,27 @@ export class LiteOSStickers extends MachineElement {
     if (target.tagName === "TEXTAREA" || target.closest("button, [data-note-filename]")) return;
     if (s.pinned) return;
 
+    // A stacked card is buried, so the first press only slides it out; dragging
+    // begins on the next press, when the whole card is under the pointer.
+    if (s.stacked && this.heldPeek !== s.id) {
+      this.holdPeek(s.id);
+      e.preventDefault();
+      return;
+    }
+
     const rect = el.getBoundingClientRect();
-    this.drag = { id: s.id, dx: e.clientX - rect.left, dy: e.clientY - rect.top };
+    if (s.stacked) {
+      // The card is drawn shifted left by a transform. Drop it out of the pile
+      // at exactly where it looks right now, so removing the transform does not
+      // make it jump sideways.
+      const desk = this.deskRect();
+      this.hoverPeek = null;
+      this.heldPeek = null;
+      if (desk) this.machine.moveSticker(s.id, (rect.left - desk.left) / desk.width, (rect.top - desk.top) / desk.height);
+      this.drag = { id: s.id, dx: e.clientX - rect.left, dy: e.clientY - rect.top, moved: false };
+    } else {
+      this.drag = { id: s.id, dx: e.clientX - rect.left, dy: e.clientY - rect.top, moved: false };
+    }
     this.buildSnapTargets(s.id);
     const dr = this.deskRect();
     if (dr) this.syncGuideHost(dr);
@@ -242,6 +274,21 @@ export class LiteOSStickers extends MachineElement {
       this.requestUpdate();
     }
 
+    // A press on bare desk releases a held-out card and closes the desk menu.
+    // Presses inside a note keep it out (that is how the note stays readable);
+    // a press on the menu itself must survive so its item can fire.
+    if (!target.closest("[data-sticker]")) {
+      if (this.heldPeek || this.hoverPeek) {
+        this.heldPeek = null;
+        this.hoverPeek = null;
+        this.requestUpdate();
+      }
+      if (this.deskMenu && !target.closest("[data-desk-menu]")) {
+        this.deskMenu = null;
+        this.requestUpdate();
+      }
+    }
+
     const editingId = this.machine?.editingId;
     if (!editingId) return;
     // A press on the note's own controls is handled by click, not here.
@@ -253,6 +300,9 @@ export class LiteOSStickers extends MachineElement {
   };
 
   private onPointerMove = (e: PointerEvent) => {
+    // Hover only matters between gestures; while dragging or resizing the card
+    // is following the pointer already.
+    if (!this.drag && !this.resize) this.updateHover(e);
     if (!this.drag && !this.resize) return;
     this.pendingMove = e;
     if (this.moveFrame) return;
@@ -295,6 +345,7 @@ export class LiteOSStickers extends MachineElement {
     if (!this.drag) return;
     const el = this.elOf(this.drag.id);
     if (!el) return;
+    this.drag.moved = true;
 
     const w = el.offsetWidth;
     const h = el.offsetHeight;
@@ -396,15 +447,19 @@ export class LiteOSStickers extends MachineElement {
     this.pendingMove = null;
     const rect = this.deskRect();
 
-    if (this.drag && rect) {
-      const { id } = this.drag;
+    if (this.drag) {
+      const { id, moved } = this.drag;
       const el = this.elOf(id);
       if (el) {
         el.removeAttribute("data-dragging");
-        const box = el.getBoundingClientRect();
-        const cx = (box.left - rect.left) / rect.width;
-        const cy = (box.top - rect.top) / rect.height;
-        this.machine.moveSticker(id, Math.min(1, Math.max(0, cx)), Math.min(1, Math.max(0, cy)));
+        // A press that never moved is a click, not a drop: keep the note where
+        // and how it was (still stacked, still held out).
+        if (moved && rect) {
+          const box = el.getBoundingClientRect();
+          const cx = (box.left - rect.left) / rect.width;
+          const cy = (box.top - rect.top) / rect.height;
+          this.machine.moveSticker(id, Math.min(1, Math.max(0, cx)), Math.min(1, Math.max(0, cy)));
+        }
       }
     }
     if (this.resize) {
@@ -422,6 +477,89 @@ export class LiteOSStickers extends MachineElement {
   };
 
   // ── interaction ────────────────────────────────────────────
+  /**
+   * Stacked cards are hit-tested from pointer position rather than pointerover:
+   * a card slides out from under the cursor, so DOM hover would drop the moment
+   * it translates. Each peeked card's box is checked in both its resting and
+   * slid-out place, so following the card with the pointer keeps it open.
+   */
+  private updateHover(e: PointerEvent) {
+    const desk = this.deskRect();
+    if (!desk) return;
+    let best: { id: string; z: number } | null = null;
+    for (const s of this.machine.deskNotes) {
+      if (!s.stacked) continue;
+      // Geometry comes from the model, not the live box: a mid-slide transform
+      // would otherwise shrink the hit area out from under the pointer and make
+      // the card flicker open and shut.
+      const w = s.w ?? NOTE_DEFAULT_W;
+      const h = s.h ?? NOTE_DEFAULT_H;
+      const left = desk.left + s.x * desk.width;
+      const top = desk.top + s.y * desk.height;
+      const shift = s.id === this.heldPeek || s.id === this.hoverPeek ? this.peekDistance(s.id) : 0;
+      const inRest = e.clientX >= left && e.clientX <= left + w && e.clientY >= top && e.clientY <= top + h;
+      const inPeek =
+        e.clientX >= left - shift && e.clientX <= left + w - shift &&
+        e.clientY >= top && e.clientY <= top + h;
+      if (!inRest && !inPeek) continue;
+      if (!best || (s.z ?? 0) > best.z) best = { id: s.id, z: s.z ?? 0 };
+    }
+    const id = best?.id ?? null;
+    if (id !== this.hoverPeek) {
+      this.hoverPeek = id;
+      this.requestUpdate();
+    }
+  }
+
+  /**
+   * A click on a stacked card holds it open, so it can be read without keeping
+   * the pointer on it. Clicking bare desk releases it (see onWindowPointerDown).
+   */
+  private holdPeek(id: string | null) {
+    if (this.heldPeek === id) return;
+    this.heldPeek = id;
+    this.requestUpdate();
+  }
+
+  /**
+   * Desktop context menu. Only bare desk counts: presses on a note, a window or
+   * the dock keep their own menus, so this walks up and bails when the target
+   * is inside any of those.
+   */
+  private onWindowContextMenu = (e: MouseEvent) => {
+    const target = e.target as HTMLElement;
+    // Bare desk. #desktop is pointer-events-none, so a press on empty desk
+    // actually lands on the wallpaper painted under it; both mean "the desk".
+    // The dock and windows are elsewhere in the tree, so they keep their menus.
+    const onDesk = !!target.closest("#desktop, .kde-wallpaper");
+    const onNote = !!target.closest("[data-sticker]");
+    const onWindow = !!target.closest("[data-window]");
+    const onMenu = !!target.closest("[role=menu]");
+    if (!onDesk || onNote || onWindow || onMenu) {
+      if (this.deskMenu) { this.deskMenu = null; this.requestUpdate(); }
+      return;
+    }
+    e.preventDefault();
+    this.deskMenu = { x: e.clientX, y: e.clientY };
+    this.requestUpdate();
+  };
+
+  private onWindowKeyDown = (e: KeyboardEvent) => {
+    if (e.key === "Escape" && this.deskMenu) {
+      this.deskMenu = null;
+      this.requestUpdate();
+    }
+  };
+
+  /** Close the desk menu when its one item is chosen. */
+  private onDeskMenuClick = (e: Event) => {
+    const btn = (e.target as HTMLElement).closest<HTMLElement>("[data-desk-menu-item]");
+    if (!btn) return;
+    // The item is a placeholder for now: it closes the menu and does nothing else.
+    this.deskMenu = null;
+    this.requestUpdate();
+  };
+
   private onDblClick = (e: Event) => {
     const el = (e.target as HTMLElement).closest<HTMLElement>("[data-sticker]");
     if (!el || !el.dataset.id) return;
@@ -433,6 +571,15 @@ export class LiteOSStickers extends MachineElement {
   private onClick = (e: Event) => {
     const target = e.target as HTMLElement;
 
+    // The desk menu's single item closes the menu (see onDeskMenuClick).
+    if (target.closest("[data-desk-menu-item]")) {
+      this.onDeskMenuClick(e);
+      return;
+    }
+
+    // A click on a stacked card pins it out until the desk is pressed. Any
+    // click on a control inside it still works as before, so this comes last
+    // (see the early returns below).
     const colorBtn = target.closest<HTMLElement>("[data-note-color]");
     if (colorBtn) {
       const id = colorBtn.dataset.stickerId;
@@ -501,6 +648,11 @@ export class LiteOSStickers extends MachineElement {
       }
       return;
     }
+
+    // Nothing above matched: a plain click on a stacked card holds it out.
+    const el = target.closest<HTMLElement>("[data-sticker]");
+    const s = el?.dataset.id ? this.machine.stickers.find((x) => x.id === el.dataset.id) : undefined;
+    if (s?.stacked) this.holdPeek(s.id);
   };
 
   /**
@@ -564,15 +716,35 @@ export class LiteOSStickers extends MachineElement {
   private noteStyle(s: Sticker) {
     const w = s.w ?? NOTE_DEFAULT_W;
     const h = s.h ?? NOTE_DEFAULT_H;
+    const peek = s.stacked && (this.heldPeek === s.id || this.hoverPeek === s.id);
     return [
       `left:${s.x * 100}%`,
       `top:${s.y * 100}%`,
       `width:${w}px`,
       `height:${h}px`,
-      `z-index:${s.z ?? 0}`,
+      `z-index:${peek ? 1000 + (s.z ?? 0) : (s.z ?? 0)}`,
       `--note-bg:${swatch(s.color ?? "paper")}`,
       `--note-ink:${inkSwatch(s.ink ?? "ink")}`,
-    ].join(";");
+      // Slide the whole card left, clear of the pile.
+      peek ? `--peek-x:${-this.peekDistance(s.id)}px` : "",
+    ].filter(Boolean).join(";");
+  }
+
+  /**
+   * How far a stacked card slides left to be fully visible. The pile overlaps
+   * almost completely (each card offset by only a few px), so clearing it means
+   * moving out by roughly its own width — clamped so the card never leaves the
+   * desk on the left.
+   */
+  private peekDistance(id: string): number {
+    const desk = document.getElementById("desktop");
+    const dw = desk?.clientWidth ?? window.innerWidth;
+    const me = this.machine.deskNotes.find((s) => s.id === id);
+    if (!me) return 0;
+    const myLeft = me.x * dw;
+    const w = me.w ?? NOTE_DEFAULT_W;
+    // A little air between the pulled-out card and the pile behind it.
+    return Math.max(0, Math.min(w + 14, myLeft - 10));
   }
 
   render() {
@@ -595,14 +767,34 @@ export class LiteOSStickers extends MachineElement {
         style="height:calc(100% - var(--k-dock-h))" aria-hidden="false">
         ${front.map((s) => this.renderNote(s))}
       </div>
+      ${this.renderDeskMenu()}
+    `;
+  }
+
+  /** The bare-desk context menu: one placeholder action for now. */
+  private renderDeskMenu() {
+    if (!this.deskMenu) return nothing;
+    const { x, y } = this.deskMenu;
+    return html`
+      <div role="menu" aria-label="Desktop" data-desk-menu
+        class="pointer-events-auto fixed z-[320] min-w-[188px] overflow-hidden rounded-panel border border-line bg-surface py-1 shadow-popup"
+        style=${`left:${x}px; top:${y}px`}>
+        <button type="button" role="menuitem" data-desk-menu-item="new-text"
+          class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12px] text-ink transition-colors duration-120 hover:bg-raised">
+          ${docGlyph()}<span>New text file</span>
+        </button>
+      </div>
     `;
   }
 
   private renderNote(s: Sticker) {
     const editing = this.machine.editingId === s.id;
+    const peeked = s.stacked && (this.heldPeek === s.id || this.hoverPeek === s.id);
     return html`
       <div data-sticker data-id=${s.id} ?data-pinned=${s.pinned} ?data-on-top=${s.onTop}
-        class="group pointer-events-auto absolute"
+        class="group pointer-events-auto absolute ${s.stacked ? "note-stacked" : ""}"
+        ?data-peek=${peeked}
+        title=${s.stacked && !peeked ? "Click to read this note" : ""}
         style=${this.noteStyle(s)}>
         <div class="note-glass flex h-full w-full flex-col overflow-hidden px-3.5 pb-3.5 pt-2.5"
           style=${`--note-bg:${swatch(s.color ?? "paper")}; color:var(--note-ink)`}>

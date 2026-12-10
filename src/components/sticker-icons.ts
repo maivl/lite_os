@@ -47,3 +47,19 @@ export const trashGlyph = () =>
     <path d="M6.5 7l.8 12.1A1.5 1.5 0 0 0 8.8 20.5h6.4a1.5 1.5 0 0 0 1.5-1.4L17.5 7" />
     <path d="M10 11v5.5M14 11v5.5" />
   </svg>`;
+
+/** A 2×2 grid of tiles: "spread out" in the settings panel. */
+export const gridGlyph = () =>
+  svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" class="h-4 w-4" aria-hidden="true">
+    <rect x="3.5" y="3.5" width="7" height="7" rx="1.2" />
+    <rect x="13.5" y="3.5" width="7" height="7" rx="1.2" />
+    <rect x="3.5" y="13.5" width="7" height="7" rx="1.2" />
+    <rect x="13.5" y="13.5" width="7" height="7" rx="1.2" />
+  </svg>`;
+
+/** Overlapping sheets: "stack in the corner" in the settings panel. */
+export const stackGlyph = () =>
+  svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" class="h-4 w-4" aria-hidden="true">
+    <rect x="8" y="8" width="11" height="11" rx="1.5" />
+    <path d="M5.5 15.5V6.5A1.5 1.5 0 0 1 7 5h9" opacity="0.6" />
+  </svg>`;

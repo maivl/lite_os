@@ -281,13 +281,10 @@ lion-radio lion-validation-feedback { display: none; }
 }
 [data-note-text][contenteditable="true"]:empty::before { content: ""; }
 
-/* While a dragged note is aligned with a neighbour, show a thin accent line so
-   the snap is felt, not just seen. A hairline outline, not a 2px block of
-   near-black accent (which read as a hard black frame mid-drag). */
-[data-sticker][data-snapped] > div {
-  outline: 1.5px solid color-mix(in oklab, var(--k-accent) 45%, transparent);
-  outline-offset: 2px;
-}
+/* Alignment feedback while a note is moved or resized is a hairline guide
+   drawn by liteos-stickers (a single fixed overlay, moved by transform), not an
+   outline on the note: a guide shows *what* it lined up with, and two thin
+   lines read calmer than a frame around the note. */
 [data-sticker][data-pinned] { cursor: default; }
 
 /* Keep the grab cursor for the whole drag, not just on the body: capture makes

@@ -3,12 +3,16 @@ import { WISP_CHOICES, hasOwnWispServer, loadWispChoice, saveWispChoice, selecte
 import { loadGitSettings, noteFilename, noteToMarkdown, saveGitSettings, type GitSettings } from "./git-settings";
 import {
   NOTE_COLORS,
+  NOTE_DEFAULT_H,
+  NOTE_DEFAULT_W,
   NOTE_MAX_H,
   NOTE_MAX_W,
   NOTE_MIN_H,
   NOTE_MIN_W,
   createNote,
   loadStickers,
+  nextOrder,
+  nextZ,
   saveStickers,
   type NoteColor,
   type Sticker,
@@ -448,7 +452,7 @@ export class Machine extends EventTarget {
   }
 
   addNote(color: NoteColor, x: number, y: number): string {
-    const note = createNote(color, x, y);
+    const note = createNote(color, x, y, nextZ(this._stickers), nextOrder(this._stickers));
     this.commitStickers([...this._stickers, note]);
     return note.id;
   }
@@ -497,12 +501,96 @@ export class Machine extends EventTarget {
     }
   }
 
-  /** Raise a note among the on-top notes (it is above windows only if onTop). */
+  /** Raise a note above the rest (it is above windows only if onTop). */
   bringToFront(id: string): void {
     const s = this._stickers.find((x) => x.id === id);
-    if (!s || this._stickers[this._stickers.length - 1]?.id === id) return;
-    this._stickers = [...this._stickers.filter((x) => x.id !== id), s];
+    if (!s) return;
+    const z = nextZ(this._stickers);
+    this._stickers = [...this._stickers.filter((x) => x.id !== id), { ...s, z }];
     saveStickers(this._stickers);
+  }
+
+  /**
+   * Lay every note out in a neat grid, in creation order. Columns fit the desk
+   * width and, if the rows would overflow, the whole grid scales down (down to
+   * a floor) so every note stays visible. z follows creation order.
+   */
+  arrangeNotesGrid(): void {
+    const notes = [...this._stickers];
+    if (!notes.length) return;
+    const desk = document.getElementById("desktop");
+    const dw = desk?.clientWidth ?? window.innerWidth;
+    const dh = desk?.clientHeight ?? Math.max(320, window.innerHeight - 60);
+    const gap = 14;
+    const margin = 16;
+    const availW = Math.max(1, dw - margin * 2);
+    const availH = Math.max(1, dh - margin * 2);
+
+    const ordered = notes.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    const n = ordered.length;
+
+    // Pick the largest scale (1 = default size) whose grid fits the desk.
+    const colsFor = (w: number) => Math.max(1, Math.floor((availW + gap) / (w + gap)));
+    const rowsFor = (cols: number) => Math.ceil(n / cols);
+    let scale = 1;
+    while (scale > 0.55) {
+      const w = Math.max(NOTE_MIN_W, NOTE_DEFAULT_W * scale);
+      const h = Math.max(NOTE_MIN_H, NOTE_DEFAULT_H * scale);
+      const cols = colsFor(w);
+      const fits = rowsFor(cols) * h + (rowsFor(cols) - 1) * gap <= availH;
+      if (fits) break;
+      scale -= 0.05;
+    }
+
+    const w = Math.max(NOTE_MIN_W, Math.round(NOTE_DEFAULT_W * scale));
+    const h = Math.max(NOTE_MIN_H, Math.round(NOTE_DEFAULT_H * scale));
+    const cols = colsFor(w);
+
+    // Centre the block horizontally so the arrangement looks composed.
+    const usedW = cols * w + (cols - 1) * gap;
+    const startX = margin + Math.max(0, (availW - usedW) / 2);
+
+    const laid = ordered.map((s, i) => {
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      const left = Math.min(startX + col * (w + gap), Math.max(0, dw - w));
+      const top = Math.min(margin + row * (h + gap), Math.max(0, dh - h));
+      return { ...s, w, h, x: left / dw, y: top / dh, z: i + 1 };
+    });
+
+    this.commitStickers(laid);
+  }
+
+  /**
+   * Stack every note in the top-right corner as a pile: right edges line up
+   * with the corner, each older note steps down-left a little so a strip of
+   * every card shows. z follows creation order, so the newest is on top.
+   */
+  stackNotesCorner(): void {
+    const notes = [...this._stickers];
+    if (!notes.length) return;
+    const desk = document.getElementById("desktop");
+    const dw = desk?.clientWidth ?? window.innerWidth;
+    const dh = desk?.clientHeight ?? Math.max(320, window.innerHeight - 60);
+
+    const step = 12;
+    const maxOffset = 72;
+    const rightInset = 18;
+    const topInset = 18;
+    const count = notes.length;
+    const ordered = notes.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+
+    const stacked = ordered.map((s, i) => {
+      const w = s.w ?? NOTE_DEFAULT_W;
+      const h = s.h ?? NOTE_DEFAULT_H;
+      // The newest (i = count-1) sits flush in the corner; older ones fan out.
+      const back = Math.min(maxOffset, (count - 1 - i) * step);
+      const left = Math.max(0, Math.min(dw - w - rightInset, dw - w - rightInset - back));
+      const top = Math.max(0, Math.min(dh - h, topInset + back));
+      return { ...s, x: left / dw, y: top / dh, z: i + 1 };
+    });
+
+    this.commitStickers(stacked);
   }
 
   editSticker(id: string | null): void {
@@ -722,7 +810,7 @@ export class Machine extends EventTarget {
     const ring = 0.09 + (n % 6) * 0.055;
     const angle = n * 2.399963;
     return {
-      ...createNote(NOTE_COLORS[n % NOTE_COLORS.length].id, 0.5, 0.5),
+      ...createNote(NOTE_COLORS[n % NOTE_COLORS.length].id, 0.5, 0.5, nextZ(this._stickers), nextOrder(this._stickers)),
       id,
       text,
       x: Math.min(0.82, Math.max(0.18, 0.5 + Math.cos(angle) * ring)),

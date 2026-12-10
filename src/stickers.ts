@@ -53,6 +53,14 @@ export interface Sticker {
   /** Size in CSS px. */
   w?: number;
   h?: number;
+  /**
+   * Stacking order. Assigned from a counter when the note is created, so the
+   * z-index follows creation order; raising a note (edit / bring to front)
+   * bumps it above the rest.
+   */
+  z?: number;
+  /** Immutable creation sequence, used by the arrangement actions. */
+  order?: number;
   /** Real .md filename, when it cannot be derived from the id (e.g. has spaces). */
   file?: string;
 }
@@ -113,6 +121,8 @@ function normalize(raw: unknown): Sticker | null {
     onTop: s.onTop === true,
     w: clampNum(s.w, NOTE_MIN_W, NOTE_MAX_W, NOTE_DEFAULT_W),
     h: clampNum(s.h, NOTE_MIN_H, NOTE_MAX_H, NOTE_DEFAULT_H),
+    z: Number.isFinite(Number(s.z)) ? Number(s.z) : undefined,
+    order: Number.isFinite(Number(s.order)) ? Number(s.order) : undefined,
     file: typeof s.file === "string" && s.file ? s.file : undefined,
   };
 }
@@ -123,10 +133,29 @@ export function loadStickers(): Sticker[] {
     if (!raw) return [];
     const arr = JSON.parse(raw);
     if (!Array.isArray(arr)) return [];
-    return arr.map(normalize).filter((s): s is Sticker => s !== null);
+    const list = arr.map(normalize).filter((s): s is Sticker => s !== null);
+    // Older notes predate stacking; backfill in array order so their creation
+    // order is preserved and later notes keep landing on top.
+    let z = list.reduce((m, s) => Math.max(m, s.z ?? 0), 0);
+    let order = list.reduce((m, s) => Math.max(m, s.order ?? 0), 0);
+    for (const s of list) {
+      if (s.z == null) s.z = ++z;
+      if (s.order == null) s.order = ++order;
+    }
+    return list;
   } catch {
     return [];
   }
+}
+
+/** A stacking value above every note in the list (used for new / raised notes). */
+export function nextZ(list: { z?: number }[]): number {
+  return list.reduce((m, s) => Math.max(m, s.z ?? 0), 0) + 1;
+}
+
+/** The next creation sequence number. */
+export function nextOrder(list: { order?: number }[]): number {
+  return list.reduce((m, s) => Math.max(m, s.order ?? 0), 0) + 1;
 }
 
 export function saveStickers(list: Sticker[]): void {
@@ -136,7 +165,7 @@ export function saveStickers(list: Sticker[]): void {
   } catch {}
 }
 
-export function createNote(color: NoteColor, x: number, y: number): Sticker {
+export function createNote(color: NoteColor, x: number, y: number, z?: number, order?: number): Sticker {
   return {
     id: nextId(),
     x: clamp01(x),
@@ -150,5 +179,7 @@ export function createNote(color: NoteColor, x: number, y: number): Sticker {
     onTop: true,
     w: NOTE_DEFAULT_W,
     h: NOTE_DEFAULT_H,
+    z,
+    order,
   };
 }

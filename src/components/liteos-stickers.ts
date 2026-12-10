@@ -97,6 +97,10 @@ export class LiteOSStickers extends MachineElement {
   /** Coalesce pointermove work to one per animation frame. */
   private moveFrame = 0;
   private pendingMove: PointerEvent | null = null;
+  /** Fixed overlay for alignment guides; created lazily, moved with transforms. */
+  private guideHost: HTMLDivElement | null = null;
+  private guideV: HTMLDivElement[] = [];
+  private guideH: HTMLDivElement[] = [];
 
   connectedCallback() {
     super.connectedCallback();
@@ -126,6 +130,7 @@ export class LiteOSStickers extends MachineElement {
     window.removeEventListener("pointerup", this.onPointerUp);
     window.removeEventListener("pointercancel", this.onPointerUp);
     if (this.moveFrame) { cancelAnimationFrame(this.moveFrame); this.moveFrame = 0; }
+    this.destroyGuides();
   }
 
   updated(changed: Map<string, unknown>) {
@@ -175,6 +180,9 @@ export class LiteOSStickers extends MachineElement {
         left: el.offsetLeft,
         top: el.offsetTop,
       };
+      this.buildSnapTargets(s.id);
+      const dr = this.deskRect();
+      if (dr) this.syncGuideHost(dr);
       el.setAttribute("data-resizing", "");
       return;
     }
@@ -187,6 +195,8 @@ export class LiteOSStickers extends MachineElement {
     const rect = el.getBoundingClientRect();
     this.drag = { id: s.id, dx: e.clientX - rect.left, dy: e.clientY - rect.top };
     this.buildSnapTargets(s.id);
+    const dr = this.deskRect();
+    if (dr) this.syncGuideHost(dr);
     el.setAttribute("data-dragging", "");
     el.setPointerCapture?.(e.pointerId);
     e.preventDefault();
@@ -265,13 +275,21 @@ export class LiteOSStickers extends MachineElement {
       // note can never be dragged past the right/bottom of the window.
       const maxW = Math.min(NOTE_MAX_W, rect.width - this.resize.left);
       const maxH = Math.min(NOTE_MAX_H, rect.height - this.resize.top);
-      // Near the default size the grab snaps to it, so a note can be squared
-      // back up by eye without pixel hunting.
-      const snapSize = (n: number, d: number) => (Math.abs(n - d) <= SNAP ? d : n);
-      const w = Math.min(maxW, Math.max(NOTE_MIN_W, snapSize(this.resize.w + (e.clientX - this.resize.startX), NOTE_DEFAULT_W)));
-      const h = Math.min(maxH, Math.max(NOTE_MIN_H, snapSize(this.resize.h + (e.clientY - this.resize.startY), NOTE_DEFAULT_H)));
+      let w = Math.min(maxW, Math.max(NOTE_MIN_W, this.resize.w + (e.clientX - this.resize.startX)));
+      let h = Math.min(maxH, Math.max(NOTE_MIN_H, this.resize.h + (e.clientY - this.resize.startY)));
+
+      // Snap the moving right/bottom edges to nearby notes, then fall back to
+      // the default size so a note can be squared up by eye.
+      const gx = this.nearestLine(this.snapTargets?.x ?? [], [this.resize.left + w]);
+      const gy = this.nearestLine(this.snapTargets?.y ?? [], [this.resize.top + h]);
+      if (gx) w = Math.min(maxW, Math.max(NOTE_MIN_W, w + gx.d));
+      else if (Math.abs(w - NOTE_DEFAULT_W) <= SNAP) w = NOTE_DEFAULT_W;
+      if (gy) h = Math.min(maxH, Math.max(NOTE_MIN_H, h + gy.d));
+      else if (Math.abs(h - NOTE_DEFAULT_H) <= SNAP) h = NOTE_DEFAULT_H;
+
       el.style.width = `${w}px`;
       el.style.height = `${h}px`;
+      this.showGuides(rect, gx?.line ?? null, gy?.line ?? null);
       return;
     }
     if (!this.drag) return;
@@ -283,9 +301,10 @@ export class LiteOSStickers extends MachineElement {
     let left = e.clientX - this.drag.dx - rect.left;
     let top = e.clientY - this.drag.dy - rect.top;
 
-    const snapped = this.snap({ l: left, t: top, w, h }, rect);
-    left = snapped.l;
-    top = snapped.t;
+    const v = this.nearestLine(this.snapTargets?.x ?? [], [left, left + w / 2, left + w]);
+    const hz = this.nearestLine(this.snapTargets?.y ?? [], [top, top + h / 2, top + h]);
+    if (v) left += v.d;
+    if (hz) top += hz.d;
 
     // Keep the whole note inside the desk: the grab point may ask to go past an
     // edge, but the note itself stops flush against it.
@@ -294,7 +313,82 @@ export class LiteOSStickers extends MachineElement {
 
     el.style.left = `${left}px`;
     el.style.top = `${top}px`;
-    el.toggleAttribute("data-snapped", snapped.hit);
+    this.showGuides(rect, v?.line ?? null, hz?.line ?? null);
+  }
+
+  /** Closest target line within SNAP of any value; returns its delta and coordinate. */
+  private nearestLine(lines: number[], values: number[]): { d: number; line: number } | null {
+    let best: { d: number; line: number } | null = null;
+    for (const line of lines) {
+      for (const v of values) {
+        const d = line - v;
+        if (Math.abs(d) > SNAP) continue;
+        if (!best || Math.abs(d) < Math.abs(best.d)) best = { d, line };
+      }
+    }
+    return best;
+  }
+
+  /** A fixed overlay clipped to the desk; one line per axis, moved by transform. */
+  private ensureGuides(): { host: HTMLDivElement; v: HTMLDivElement; h: HTMLDivElement } {
+    if (!this.guideHost) {
+      const host = document.createElement("div");
+      host.setAttribute("aria-hidden", "true");
+      host.style.cssText = "position:fixed;z-index:90;pointer-events:none;overflow:hidden;";
+      const v = document.createElement("div");
+      v.style.cssText =
+        "position:absolute;top:0;height:100%;width:1px;opacity:0;transform:translateX(-9999px);" +
+        "background:color-mix(in oklab, var(--k-accent) 42%, transparent);transition:opacity 90ms cubic-bezier(0.4,0,0.2,1);";
+      const h = document.createElement("div");
+      h.style.cssText =
+        "position:absolute;left:0;width:100%;height:1px;opacity:0;transform:translateY(-9999px);" +
+        "background:color-mix(in oklab, var(--k-accent) 42%, transparent);transition:opacity 90ms cubic-bezier(0.4,0,0.2,1);";
+      host.append(v, h);
+      this.guideHost = host;
+      this.guideV = [v];
+      this.guideH = [h];
+      document.body.appendChild(host);
+    }
+    return { host: this.guideHost, v: this.guideV[0], h: this.guideH[0] };
+  }
+
+  /** Show or hide the two guides for the current frame (desk-local coordinates). */
+  private showGuides(rect: DOMRect, vx: number | null, hy: number | null) {
+    const { v, h } = this.ensureGuides();
+    // A line on the desk border is not a useful hint; only interior lines show.
+    const showV = vx !== null && vx > 0.5 && vx < rect.width - 0.5;
+    const showH = hy !== null && hy > 0.5 && hy < rect.height - 0.5;
+    v.style.transform = `translateX(${Math.round(vx ?? 0)}px)`;
+    h.style.transform = `translateY(${Math.round(hy ?? 0)}px)`;
+    v.style.opacity = showV ? "1" : "0";
+    h.style.opacity = showH ? "1" : "0";
+  }
+
+  /**
+   * Size the guide overlay to the desk once per gesture. Doing this every frame
+   * would write width/height on a fixed element and force a reflow; the lines
+   * themselves only ever change transform and opacity, which stay on the
+   * compositor.
+   */
+  private syncGuideHost(rect: DOMRect) {
+    const { host } = this.ensureGuides();
+    host.style.left = `${rect.left}px`;
+    host.style.top = `${rect.top}px`;
+    host.style.width = `${rect.width}px`;
+    host.style.height = `${rect.height}px`;
+  }
+
+  private hideGuides() {
+    if (!this.guideHost) return;
+    this.guideV.forEach((v) => (v.style.opacity = "0"));
+    this.guideH.forEach((h) => (h.style.opacity = "0"));
+  }
+
+  private destroyGuides() {
+    this.guideHost?.remove();
+    this.guideHost = null;
+    this.guideV = [];
+    this.guideH = [];
   }
 
   private onPointerUp = () => {
@@ -306,7 +400,6 @@ export class LiteOSStickers extends MachineElement {
       const { id } = this.drag;
       const el = this.elOf(id);
       if (el) {
-        el.removeAttribute("data-snapped");
         el.removeAttribute("data-dragging");
         const box = el.getBoundingClientRect();
         const cx = (box.left - rect.left) / rect.width;
@@ -325,52 +418,8 @@ export class LiteOSStickers extends MachineElement {
     this.drag = null;
     this.resize = null;
     this.snapTargets = null;
+    this.hideGuides();
   };
-
-  /**
-   * Nudge a dragged box so its edges or centre line up with a nearby note, the
-   * desk border, or a window's frame. Uses the targets measured at drag start so
-   * a frame costs arithmetic, not layout. Returns the adjusted top-left and
-   * whether anything snapped.
-   */
-  private snap(box: Box, rect: DOMRect): { l: number; t: number; hit: boolean } {
-    const targets = this.snapTargets;
-    const xs = targets ? targets.x : [0, rect.width];
-    const ys = targets ? targets.y : [0, rect.height];
-
-    const myX = [box.l, box.l + box.w / 2, box.l + box.w];
-    const myY = [box.t, box.t + box.h / 2, box.t + box.h];
-    let bestX = { d: SNAP + 1, at: box.l };
-    let bestY = { d: SNAP + 1, at: box.t };
-
-    const consider = (
-      lines: number[],
-      mine: number[],
-      best: { d: number; at: number },
-      origin: number,
-    ) => {
-      for (const t of lines) {
-        for (const m of mine) {
-          const d = t - m;
-          if (Math.abs(d) < Math.abs(best.d)) { best.d = d; best.at = origin + d; }
-        }
-      }
-    };
-
-    consider(xs, myX, bestX, box.l);
-    consider(ys, myY, bestY, box.t);
-    // The desk border is always a reference line, even with no other targets.
-    for (const t of [0, rect.width]) consider([t], myX, bestX, box.l);
-    for (const t of [0, rect.height]) consider([t], myY, bestY, box.t);
-
-    const hitX = Math.abs(bestX.d) <= SNAP;
-    const hitY = Math.abs(bestY.d) <= SNAP;
-    return {
-      l: hitX ? bestX.at : box.l,
-      t: hitY ? bestY.at : box.t,
-      hit: hitX || hitY,
-    };
-  }
 
   // ── interaction ────────────────────────────────────────────
   private onDblClick = (e: Event) => {
@@ -514,6 +563,7 @@ export class LiteOSStickers extends MachineElement {
       `top:${s.y * 100}%`,
       `width:${w}px`,
       `height:${h}px`,
+      `z-index:${s.z ?? 0}`,
       `--note-bg:${swatch(s.color ?? "paper")}`,
       `--note-ink:${inkSwatch(s.ink ?? "ink")}`,
     ].join(";");

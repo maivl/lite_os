@@ -42,6 +42,9 @@ const inkSwatch = (c: NoteInk) => NOTE_INK[c];
 /** Drag snapping: edges/centres within this many px snap together. */
 const SNAP = 10;
 
+/** How far a hovered stacked note slides left. Fixed, so the desk stays still. */
+const PEEK_SHIFT = 200;
+
 interface Box {
   l: number;
   t: number;
@@ -496,7 +499,7 @@ export class LiteOSStickers extends MachineElement {
       const h = s.h ?? NOTE_DEFAULT_H;
       const left = desk.left + s.x * desk.width;
       const top = desk.top + s.y * desk.height;
-      const shift = s.id === this.heldPeek || s.id === this.hoverPeek ? this.peekDistance(s.id) : 0;
+      const shift = s.id === this.heldPeek || s.id === this.hoverPeek ? PEEK_SHIFT : 0;
       const inRest = e.clientX >= left && e.clientX <= left + w && e.clientY >= top && e.clientY <= top + h;
       const inPeek =
         e.clientX >= left - shift && e.clientX <= left + w - shift &&
@@ -722,29 +725,14 @@ export class LiteOSStickers extends MachineElement {
       `top:${s.y * 100}%`,
       `width:${w}px`,
       `height:${h}px`,
-      `z-index:${peek ? 1000 + (s.z ?? 0) : (s.z ?? 0)}`,
+      // A peeked card keeps its z-index: raising it would lift it over its
+      // neighbours and read as the whole pile shuffling.
+      `z-index:${s.z ?? 0}`,
       `--note-bg:${swatch(s.color ?? "paper")}`,
       `--note-ink:${inkSwatch(s.ink ?? "ink")}`,
-      // Slide the whole card left, clear of the pile.
-      peek ? `--peek-x:${-this.peekDistance(s.id)}px` : "",
+      // A fixed slide for every card, so nothing around it moves.
+      peek ? `--peek-x:${-PEEK_SHIFT}px` : "",
     ].filter(Boolean).join(";");
-  }
-
-  /**
-   * How far a stacked card slides left to be fully visible. The pile overlaps
-   * almost completely (each card offset by only a few px), so clearing it means
-   * moving out by roughly its own width — clamped so the card never leaves the
-   * desk on the left.
-   */
-  private peekDistance(id: string): number {
-    const desk = document.getElementById("desktop");
-    const dw = desk?.clientWidth ?? window.innerWidth;
-    const me = this.machine.deskNotes.find((s) => s.id === id);
-    if (!me) return 0;
-    const myLeft = me.x * dw;
-    const w = me.w ?? NOTE_DEFAULT_W;
-    // A little air between the pulled-out card and the pile behind it.
-    return Math.max(0, Math.min(w + 14, myLeft - 10));
   }
 
   render() {

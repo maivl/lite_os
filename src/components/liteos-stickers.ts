@@ -14,9 +14,9 @@ import {
   type NoteInk,
   type Sticker,
 } from "../stickers";
-import { pinGlyph, topGlyph, trashGlyph } from "./sticker-icons";
+import { pinGlyph, topGlyph, trashGlyph, archiveGlyph } from "./sticker-icons";
 import { noteFilename } from "../git-settings";
-import { renderMarkdown } from "../markdown";
+import { applyMarkdown } from "./markdown-view";
 
 const NOTE_BG: Record<NoteColor, string> = {
   paper: "oklch(0.97 0.02 95)",
@@ -154,7 +154,7 @@ export class LiteOSStickers extends MachineElement {
     // Keep focus on the note body when a control is pressed, so the editor
     // does not blur and unmount the control before its click lands. The actual
     // action runs in onClick, which keyboard activation also fires.
-    if (target.closest("[data-note-color], [data-note-ink], [data-pin], [data-top], [data-delete]")) {
+    if (target.closest("[data-note-color], [data-note-ink], [data-pin], [data-top], [data-archive], [data-delete]")) {
       e.preventDefault();
       return;
     }
@@ -245,7 +245,7 @@ export class LiteOSStickers extends MachineElement {
     const editingId = this.machine?.editingId;
     if (!editingId) return;
     // A press on the note's own controls is handled by click, not here.
-    if (target.closest("[data-note-color], [data-note-ink], [data-pin], [data-top], [data-delete]")) return;
+    if (target.closest("[data-note-color], [data-note-ink], [data-pin], [data-top], [data-archive], [data-delete]")) return;
     const body = this.elOf(editingId)?.querySelector<HTMLTextAreaElement>("textarea[data-note-text]");
     if (body && body.contains(target)) return;
     if (body) this.saveNoteBody(editingId, body);
@@ -470,6 +470,14 @@ export class LiteOSStickers extends MachineElement {
       this.machine.togglePin(id);
       return;
     }
+    const archive = target.closest<HTMLElement>("[data-archive]");
+    if (archive) {
+      const id = archive.dataset.archive;
+      if (!id) return;
+      if (this.machine.stickers.find((s) => s.id === id)?.pinned) return;
+      this.machine.archiveSticker(id);
+      return;
+    }
     const del = target.closest<HTMLElement>("[data-delete]");
     if (del) {
       const id = del.dataset.delete;
@@ -546,11 +554,9 @@ export class LiteOSStickers extends MachineElement {
         const view = el.querySelector<HTMLElement>("[data-note-rendered]");
         if (!view) continue;
         if (this.editingStarted === el.dataset.id) this.editingStarted = null;
-        // Idle notes render their Markdown source.
-        if (view.dataset.rendered !== text) {
-          view.innerHTML = renderMarkdown(text);
-          view.dataset.rendered = text;
-        }
+        // Idle notes render their Markdown through the shared view, so a note
+        // and the file viewer draw the same source identically.
+        applyMarkdown(view, text);
       }
     }
   }
@@ -576,9 +582,9 @@ export class LiteOSStickers extends MachineElement {
     // Two stacked layers: notes on the desk sit behind the windows. The desk
     // (#desktop) is z-1, so z-0 puts these under it (but over the z-0 wallpaper,
     // which comes earlier in the DOM). Notes marked on-top float above the
-    // windows at z-[70], still under the dock.
-    const behind = m.stickers.filter((s) => !s.onTop);
-    const front = m.stickers.filter((s) => s.onTop);
+    // windows at z-[70], still under the dock. Archived notes are not drawn.
+    const behind = m.deskNotes.filter((s) => !s.onTop);
+    const front = m.deskNotes.filter((s) => s.onTop);
 
     return html`
       <div class="pointer-events-none absolute inset-x-0 top-0 z-0 overflow-hidden"
@@ -632,6 +638,11 @@ export class LiteOSStickers extends MachineElement {
                 aria-label=${s.pinned ? "Unpin note" : "Pin note"} title=${s.pinned ? "Unpin" : "Pin in place"}
                 class="flex h-4 w-4 items-center justify-center rounded-chip ${s.pinned ? "text-black/70" : "text-black/40"} hover:bg-black/10 hover:text-black/80">
                 ${pinGlyph(s.pinned ? "solid" : "line")}
+              </button>
+              <button type="button" data-archive=${s.id} ?disabled=${s.pinned}
+                aria-label="Archive note" title=${s.pinned ? "Pinned" : "Archive — take off the desk"}
+                class="flex h-4 w-4 items-center justify-center rounded-chip text-black/40 hover:bg-black/10 hover:text-black/80 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-black/40">
+                ${archiveGlyph()}
               </button>
               ${this.confirmingDelete === s.id ? html`
                 <button type="button" data-delete=${s.id} aria-label="Confirm delete" title="Click again to delete"

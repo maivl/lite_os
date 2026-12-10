@@ -48,6 +48,14 @@ export const trashGlyph = () =>
     <path d="M10 11v5.5M14 11v5.5" />
   </svg>`;
 
+/** Archive: take a note off the desk without deleting its .md file. */
+export const archiveGlyph = () =>
+  svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="h-3 w-3" aria-hidden="true">
+    <rect x="3.5" y="4.5" width="17" height="4" rx="1" />
+    <path d="M5 8.5V18a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 18V8.5" />
+    <path d="M10 12.5h4" />
+  </svg>`;
+
 /** A 2×2 grid of tiles: "spread out" in the settings panel. */
 export const gridGlyph = () =>
   svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" class="h-4 w-4" aria-hidden="true">

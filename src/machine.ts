@@ -137,6 +137,13 @@ export class Machine extends EventTarget {
   private _filesSelected = new Set<string>();
   private _filesDropping = false;
   private _filesUploads: UploadJob[] = [];
+  /** Open markdown viewer: which guest file is on screen, and its text. */
+  private _viewer: { path: string; name: string; text: string; loading: boolean; error: string | null } | null = null;
+  private viewerReq = 0;
+  /** A command to feed a freshly opened tab once its shell attaches. */
+  private _pendingRun = new Map<string, string>();
+  /** Fallback timer per queued run, so a silent shell still gets its command. */
+  private _pendingRunTimer = new Map<string, ReturnType<typeof setTimeout>>();
   private filesReq = 0;
   private gitWatch: ReturnType<typeof setInterval> | null = null;
   /** Last seen repo signature; a change here means someone edited a .md file. */
@@ -179,6 +186,12 @@ export class Machine extends EventTarget {
   get filesSelected() { return this._filesSelected; }
   get filesDropping() { return this._filesDropping; }
   get filesUploads() { return this._filesUploads; }
+
+  get viewer() { return this._viewer; }
+  /** Notes that are off the desk, oldest first. */
+  get archivedNotes() { return this._stickers.filter((s) => s.archived).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)); }
+  /** Notes currently on the desk, in creation order. */
+  get deskNotes() { return this._stickers.filter((s) => !s.archived); }
 
   get showWindow() { return this._winState !== "minimized" && this._winState !== "closed"; }
   get taskActive() { return this._winState !== "closed" && this._winState !== "minimized"; }
@@ -234,14 +247,27 @@ export class Machine extends EventTarget {
         }
         case "attach-error": {
           this.attached.delete(msg.id);
+          this.clearPendingRun(msg.id as string);
           const message = String(msg.message);
           this._tabs = this._tabs.map((t) => (t.id === msg.id ? { ...t, pending: false, error: message } : t));
           this.emit("tab-error", { id: msg.id as string, message });
           this.changed();
           break;
         }
-        case "pty-output": this.emit("pty-output", { id: msg.id as string, text: msg.text as string }); break;
-        case "pty-closed": this.emit("pty-closed", { id: msg.id as string }); break;
+        case "pty-output": {
+          const text = msg.text as string;
+          this.emit("pty-output", { id: msg.id as string, text });
+          // A queued "run this file" goes in once the tab has printed anything:
+          // that first byte means the pty is alive and reading. Writing at
+          // attach time races the login shell and the first bytes are eaten.
+          if (this._pendingRun.has(msg.id as string)) this.sendPendingRun(msg.id as string);
+          break;
+        }
+        case "pty-closed": {
+          this.clearPendingRun(msg.id as string);
+          this.emit("pty-closed", { id: msg.id as string });
+          break;
+        }
 
         case "exec-result": {
           const pending = this.execPending.get(msg.id as string);
@@ -501,6 +527,21 @@ export class Machine extends EventTarget {
     }
   }
 
+  /**
+   * Take a note off the desk without deleting it. The .md file is left alone,
+   * so an archived note reappears with its content when restored.
+   */
+  archiveSticker(id: string): void {
+    if (this._editingId === id) this._editingId = null;
+    this.commitStickers(this._stickers.map((s) => (s.id === id ? { ...s, archived: true, onTop: false } : s)));
+  }
+
+  /** Put an archived note back on the desk, on top so it is easy to find. */
+  restoreSticker(id: string): void {
+    const z = nextZ(this._stickers);
+    this.commitStickers(this._stickers.map((s) => (s.id === id ? { ...s, archived: false, z } : s)));
+  }
+
   /** Raise a note above the rest (it is above windows only if onTop). */
   bringToFront(id: string): void {
     const s = this._stickers.find((x) => x.id === id);
@@ -516,8 +557,8 @@ export class Machine extends EventTarget {
    * a floor) so every note stays visible. z follows creation order.
    */
   arrangeNotesGrid(): void {
-    const notes = [...this._stickers];
-    if (!notes.length) return;
+    const deskNotes = this._stickers.filter((s) => !s.archived);
+    if (!deskNotes.length) return;
     const desk = document.getElementById("desktop");
     const dw = desk?.clientWidth ?? window.innerWidth;
     const dh = desk?.clientHeight ?? Math.max(320, window.innerHeight - 60);
@@ -526,7 +567,7 @@ export class Machine extends EventTarget {
     const availW = Math.max(1, dw - margin * 2);
     const availH = Math.max(1, dh - margin * 2);
 
-    const ordered = notes.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    const ordered = deskNotes.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
     const n = ordered.length;
 
     // Pick the largest scale (1 = default size) whose grid fits the desk.
@@ -558,7 +599,7 @@ export class Machine extends EventTarget {
       return { ...s, w, h, x: left / dw, y: top / dh, z: i + 1 };
     });
 
-    this.commitStickers(laid);
+    this.commitStickers([...laid, ...this._stickers.filter((s) => s.archived)]);
   }
 
   /**
@@ -567,8 +608,8 @@ export class Machine extends EventTarget {
    * every card shows. z follows creation order, so the newest is on top.
    */
   stackNotesCorner(): void {
-    const notes = [...this._stickers];
-    if (!notes.length) return;
+    const deskNotes = this._stickers.filter((s) => !s.archived);
+    if (!deskNotes.length) return;
     const desk = document.getElementById("desktop");
     const dw = desk?.clientWidth ?? window.innerWidth;
     const dh = desk?.clientHeight ?? Math.max(320, window.innerHeight - 60);
@@ -577,8 +618,8 @@ export class Machine extends EventTarget {
     const maxOffset = 72;
     const rightInset = 18;
     const topInset = 18;
-    const count = notes.length;
-    const ordered = notes.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    const count = deskNotes.length;
+    const ordered = deskNotes.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
 
     const stacked = ordered.map((s, i) => {
       const w = s.w ?? NOTE_DEFAULT_W;
@@ -590,7 +631,7 @@ export class Machine extends EventTarget {
       return { ...s, x: left / dw, y: top / dh, z: i + 1 };
     });
 
-    this.commitStickers(stacked);
+    this.commitStickers([...stacked, ...this._stickers.filter((s) => s.archived)]);
   }
 
   editSticker(id: string | null): void {
@@ -1075,11 +1116,61 @@ export class Machine extends EventTarget {
     }
   }
 
-  /**
-   * Upload host files into the current directory (or `into` for a dropped
-   * folder's contents). Existing names get a " (n)" suffix, so nothing is
-   * silently overwritten. Progress is tracked per file for the view.
-   */
+  /** Run a file inside the guest: open a new terminal tab and execute it there. */
+  filesRun(name: string): void {
+    const e = this.fileEntry(name);
+    if (!e || e.dir) return;
+    const command = `cd ${shq(this._filesPath)} && ./${shq(name)}`;
+    const id = this.openTab();
+    // The pty is still starting; queue the command for when it reaches a prompt.
+    this._pendingRun.set(id, command);
+    const timer = setTimeout(() => this.sendPendingRun(id), 4000);
+    this._pendingRunTimer.set(id, timer);
+  }
+
+  /** Feed one queued command to its tab, at most once. */
+  private sendPendingRun(id: string): void {
+    const command = this._pendingRun.get(id);
+    if (!command) return;
+    this._pendingRun.delete(id);
+    const timer = this._pendingRunTimer.get(id);
+    if (timer) clearTimeout(timer);
+    this._pendingRunTimer.delete(id);
+    this.worker?.postMessage({ type: "pty-input", id, data: `${command}\n` });
+  }
+
+  /** Drop a queued command (tab closed or errored before its prompt). */
+  private clearPendingRun(id: string): void {
+    this._pendingRun.delete(id);
+    const timer = this._pendingRunTimer.get(id);
+    if (timer) clearTimeout(timer);
+    this._pendingRunTimer.delete(id);
+  }
+
+  /** Open a text file in the markdown viewer (also used for plain text). */
+  async openViewer(path: string): Promise<void> {
+    const req = ++this.viewerReq;
+    const name = path.split("/").pop() || path;
+    this._viewer = { path, name, text: "", loading: true, error: null };
+    this.changed();
+    try {
+      const r = await this.exec(`cat ${shq(path)}`, { timeout: 30000 });
+      if (req !== this.viewerReq) return;
+      if (r.exitCode !== 0) throw new Error((r.stderr || r.stdout).trim() || `cannot read ${path}`);
+      this._viewer = { path, name, text: r.stdout, loading: false, error: null };
+    } catch (err) {
+      if (req !== this.viewerReq) return;
+      this._viewer = { path, name, text: "", loading: false, error: (err as Error).message };
+    }
+    this.changed();
+  }
+
+  closeViewer(): void {
+    if (!this._viewer) return;
+    this.viewerReq++;
+    this._viewer = null;
+    this.changed();
+  }
   async filesUpload(files: File[], into?: string): Promise<void> {
     if (!files.length || !this.worker) return;
     const dir = into ?? this._filesPath;

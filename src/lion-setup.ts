@@ -58,6 +58,9 @@ declare module "solid-js" {
       "liteos-files": HTMLAttributes<HTMLElement> & {
         machine?: unknown;
       };
+      "liteos-viewer": HTMLAttributes<HTMLElement> & {
+        machine?: unknown;
+      };
       "liteos-boot": HTMLAttributes<HTMLElement> & {
         machine?: unknown;
       };

@@ -7,6 +7,7 @@ import "./components/liteos-dock";
 import "./components/liteos-settings";
 import "./components/liteos-note-git";
 import "./components/liteos-files";
+import "./components/liteos-viewer";
 import "./components/liteos-boot";
 import { DeskWallpaper } from "./components/desk-wallpaper";
 
@@ -48,6 +49,7 @@ export function App() {
       <div id="desktop">
         <liteos-terminal machine={machine}></liteos-terminal>
         <liteos-files machine={machine}></liteos-files>
+        <liteos-viewer machine={machine}></liteos-viewer>
       </div>
       <liteos-stickers machine={machine}></liteos-stickers>
       <liteos-dock machine={machine}></liteos-dock>

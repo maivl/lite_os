@@ -16,6 +16,8 @@ export interface FileEntry {
   size: number;
   /** Seconds since the epoch, 0 when stat failed (e.g. a broken symlink). */
   mtime: number;
+  /** True when the guest reports the file as executable. */
+  exec: boolean;
 }
 
 /** Quote a path for /bin/sh: single quotes, with embedded ones spliced back in. */
@@ -99,7 +101,8 @@ export function listCommand(dir: string): string {
     `    if [ -d "$f" ]; then t=d; else t=f; fi`,
     `    s=$(stat -c %s "$f" 2>/dev/null || echo 0)`,
     `    m=$(stat -c %Y "$f" 2>/dev/null || echo 0)`,
-    `    printf '%s\\0%s\\0%s\\0%s\\0' "$t" "$s" "$m" "$f"`,
+    `    x=0; [ -x "$f" ] && x=1`,
+    `    printf '%s\\0%s\\0%s\\0%s\\0%s\\0' "$t" "$s" "$m" "$x" "$f"`,
     `  fi`,
     `done`,
   ].join("\n");
@@ -109,14 +112,15 @@ export function listCommand(dir: string): string {
 export function parseListing(stdout: string): FileEntry[] {
   const fields = stdout.split("\0");
   const out: FileEntry[] = [];
-  // A trailing record leaves an empty last field; step in groups of four.
-  for (let i = 0; i + 3 < fields.length; i += 4) {
-    const name = fields[i + 3];
+  // A trailing record leaves an empty last field; step in groups of five.
+  for (let i = 0; i + 4 < fields.length; i += 5) {
+    const name = fields[i + 4];
     if (!name) continue;
     out.push({
       dir: fields[i] === "d",
       size: Number(fields[i + 1]) || 0,
       mtime: Number(fields[i + 2]) || 0,
+      exec: fields[i + 3] === "1",
       name,
     });
   }

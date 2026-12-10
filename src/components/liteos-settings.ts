@@ -3,6 +3,7 @@ import "@lion/radio-group/define";
 import { MachineElement } from "./machine-element";
 import type { Machine } from "../machine";
 import { WISP_CHOICES, wispUrlOf } from "../network";
+import { noteFilename } from "../git-settings";
 import { labelOf, toneOf } from "../status";
 import { checkGlyph } from "./icons";
 import { gridGlyph, stackGlyph } from "./sticker-icons";
@@ -28,6 +29,8 @@ export class LiteOSSettings extends MachineElement {
   declare machine: Machine;
 
   private opened = false;
+  /** Whether the archived-note list is expanded. */
+  private showArchived = false;
 
   connectedCallback() {
     super.connectedCallback();
@@ -72,6 +75,12 @@ export class LiteOSSettings extends MachineElement {
       case "restart": m.restart(); break;
       case "arrange-grid": m.arrangeNotesGrid(); break;
       case "arrange-stack": m.stackNotesCorner(); break;
+      case "restore-note": {
+        const id = btn.dataset.id;
+        if (id) m.restoreSticker(id);
+        break;
+      }
+      case "show-archived": this.showArchived = !this.showArchived; this.requestUpdate(); break;
     }
   };
 
@@ -80,6 +89,41 @@ export class LiteOSSettings extends MachineElement {
     const value = (e.target as HTMLElement & { modelValue?: string }).modelValue;
     if (value) this.machine.selectWisp(value);
   };
+
+  /**
+   * Archived notes: off the desk, kept in the repo. The list stays collapsed
+   * until it holds something, so the panel does not grow an empty section.
+   */
+  private renderArchive() {
+    const m = this.machine;
+    const archived = m.archivedNotes;
+    if (!archived.length) return nothing;
+    const open = this.showArchived;
+
+    return html`
+      <div class="flex items-baseline justify-between border-t border-line px-4 pb-1 pt-3.5">
+        <span class="text-[12px] font-medium text-ink">Archived</span>
+        <button type="button" data-action="show-archived"
+          class="font-mono text-[10px] text-subtle transition-colors duration-120 hover:text-ink">
+          ${archived.length} note${archived.length === 1 ? "" : "s"} · ${open ? "hide" : "show"}
+        </button>
+      </div>
+
+      ${open ? html`
+        <section class="flex flex-col gap-1 px-4 pb-4 pt-1.5">
+          ${archived.map((s) => html`
+            <div class="flex items-center gap-2 rounded-control border border-line px-2.5 py-1.5">
+              <span class="min-w-0 flex-1 truncate text-[11px] text-muted">${s.text.split("\n")[0].replace(/^#+\s*/, "") || noteFilename(s.id)}</span>
+              <lion-button data-action="restore-note" data-id=${s.id} title="Put this note back on the desk"
+                class="shrink-0 rounded-chip bg-raised px-2 py-0.5 text-[11px] font-medium text-muted transition-colors duration-120 hover:bg-accent-soft hover:text-ink">
+                Restore
+              </lion-button>
+            </div>
+          `)}
+        </section>
+      ` : nothing}
+    `;
+  }
 
   render() {
     const m = this.machine;
@@ -134,16 +178,16 @@ export class LiteOSSettings extends MachineElement {
 
       <div class="flex items-baseline justify-between border-t border-line px-4 pb-1 pt-3.5">
         <span class="text-[12px] font-medium text-ink">Notes on the desk</span>
-        <span class="font-mono text-[10px] text-subtle">${m.stickers.length} note${m.stickers.length === 1 ? "" : "s"}</span>
+        <span class="font-mono text-[10px] text-subtle">${m.deskNotes.length} note${m.deskNotes.length === 1 ? "" : "s"}</span>
       </div>
 
       <section class="flex flex-col gap-2 px-4 pb-4 pt-1.5">
         <div class="flex items-center gap-2">
-          <lion-button data-action="arrange-grid" ?disabled=${!m.stickers.length}
+          <lion-button data-action="arrange-grid" ?disabled=${!m.deskNotes.length}
             class="flex h-8 flex-1 items-center justify-center gap-1.5 rounded-control border border-line px-2.5 text-[12px] font-medium text-muted transition-colors duration-120 hover:border-line-strong hover:bg-raised hover:text-ink disabled:cursor-default disabled:opacity-40">
             ${gridGlyph()}<span>Spread out</span>
           </lion-button>
-          <lion-button data-action="arrange-stack" ?disabled=${!m.stickers.length}
+          <lion-button data-action="arrange-stack" ?disabled=${!m.deskNotes.length}
             class="flex h-8 flex-1 items-center justify-center gap-1.5 rounded-control border border-line px-2.5 text-[12px] font-medium text-muted transition-colors duration-120 hover:border-line-strong hover:bg-raised hover:text-ink disabled:cursor-default disabled:opacity-40">
             ${stackGlyph()}<span>Stack top-right</span>
           </lion-button>
@@ -152,6 +196,8 @@ export class LiteOSSettings extends MachineElement {
           Spread out lays notes in a grid; Stack piles them in the top-right corner. Both keep creation order as the stacking order.
         </p>
       </section>
+
+      ${this.renderArchive()}
 
       <div class="flex items-baseline justify-between border-t border-line px-4 pb-1 pt-3.5">
         <span class="text-[12px] font-medium text-ink">Tailscale</span>

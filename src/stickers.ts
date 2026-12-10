@@ -50,6 +50,8 @@ export interface Sticker {
   pinned?: boolean;
   /** Raised above the desktop's windows when true; behind them otherwise. */
   onTop?: boolean;
+  /** Archived notes are off the desk; the .md file (if any) stays in the repo. */
+  archived?: boolean;
   /** Size in CSS px. */
   w?: number;
   h?: number;
@@ -119,6 +121,7 @@ function normalize(raw: unknown): Sticker | null {
     ink: asNoteInk(s.ink),
     pinned: s.pinned === true,
     onTop: s.onTop === true,
+    archived: s.archived === true,
     w: clampNum(s.w, NOTE_MIN_W, NOTE_MAX_W, NOTE_DEFAULT_W),
     h: clampNum(s.h, NOTE_MIN_H, NOTE_MAX_H, NOTE_DEFAULT_H),
     z: Number.isFinite(Number(s.z)) ? Number(s.z) : undefined,

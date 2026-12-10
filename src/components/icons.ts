@@ -11,6 +11,8 @@ export const maxGlyph = () => wrap(svg`<rect x="7" y="7" width="10" height="10" 
 export const restoreGlyph = () => wrap(svg`<rect x="5.5" y="9.5" width="9" height="9" rx="1.5" /><path d="M9.5 5.5h9v9" />`);
 export const peekGlyph = () => wrap(svg`<rect x="3.5" y="5.5" width="17" height="13" rx="1.5" /><path d="M3.5 9.5h17" />`);
 export const filesGlyph = () => wrap(svg`<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z" />`);
+export const docGlyph = () => wrap(svg`<path d="M6 3h8l4 4v14H6z" /><path d="M14 3v4h4" /><path d="M9 12h6M9 15.5h6M9 8.5h2" />`);
+export const archiveGlyph = () => wrap(svg`<rect x="3.5" y="4.5" width="17" height="4" rx="1" /><path d="M5 8.5V18a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 18V8.5" /><path d="M10 12.5h4" />`);
 
 export const kickoffMark = () => svg`<svg viewBox="0 0 24 24" fill="none" aria-hidden="true" class="h-[22px] w-[22px]">
   <rect x="2.5" y="2.5" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.5" />

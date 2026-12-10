@@ -2,7 +2,7 @@ import { html, nothing } from "lit";
 import { WindowElement } from "./window-element";
 import { xGlyph } from "./ui";
 import type { Machine, UploadJob } from "../machine";
-import { crumbs, formatSize, formatTime, type FileEntry } from "../files";
+import { crumbs, formatSize, formatTime, joinPath, type FileEntry } from "../files";
 import { filesGlyph } from "./icons";
 
 /**
@@ -71,14 +71,20 @@ export class LiteOSFiles extends WindowElement {
     void this.openEntry(name);
   };
 
+  /**
+   * What a double click does. Never a download: a folder opens, an executable
+   * runs in a new terminal, and anything else opens in the viewer.
+   */
   private async openEntry(name: string) {
     const m = this.machine;
     const entry = m.fileEntry(name);
     if (!entry) return;
     if (entry.dir) {
-      await m.filesLoad(m.filesPath + "/" + name);
+      await m.filesLoad(joinPath(m.filesPath, name));
+    } else if (entry.exec) {
+      m.filesRun(name);
     } else {
-      await m.filesDownload(name);
+      await m.openViewer(joinPath(m.filesPath, name));
     }
   }
 
@@ -161,6 +167,8 @@ export class LiteOSFiles extends WindowElement {
     const m = this.machine;
     switch (action) {
       case "open": void this.openEntry(name); break;
+      case "view": void m.openViewer(joinPath(m.filesPath, name)); break;
+      case "run": m.filesRun(name); break;
       case "download": void m.filesDownload(name); break;
       case "rename": this.startRename(name); break;
       case "delete": void m.filesDelete([name]); break;
@@ -494,20 +502,27 @@ export class LiteOSFiles extends WindowElement {
     const name = this.menu.name;
     const entry = this.machine.fileEntry(name);
     const sel = this.machine.filesSelected.size;
-    const items: { label: string; action: string }[] = [];
+    const items: { label: string; action: string; danger?: boolean }[] = [];
     if (sel <= 1) {
-      if (entry?.dir) items.push({ label: "Open", action: "open" });
-      else items.push({ label: "Download", action: "download" });
+      if (entry?.dir) {
+        items.push({ label: "Open", action: "open" });
+      } else {
+        items.push({ label: "View", action: "view" });
+        if (entry?.exec) items.push({ label: "Run", action: "run" });
+        items.push({ label: "Download", action: "download" });
+      }
       items.push({ label: "Rename", action: "rename" });
     }
-    items.push({ label: sel > 1 ? `Delete ${sel} items` : "Delete", action: "delete" });
+    items.push({ label: sel > 1 ? `Delete ${sel} items` : "Delete", action: "delete", danger: true });
 
     return html`
-      <div role="menu" class="fixed z-[300] min-w-[160px] overflow-hidden rounded-panel border border-line bg-surface py-1 shadow-popup"
+      <!-- The desk (#desktop) is pointer-events:none; this layer re-enables them
+           so the menu actually receives clicks instead of passing them through. -->
+      <div role="menu" class="pointer-events-auto fixed z-[300] min-w-[160px] overflow-hidden rounded-panel border border-line bg-surface py-1 shadow-popup"
         style=${`left:${this.menu.x}px; top:${this.menu.y}px; transform:translateY(-100%)`}>
         ${items.map((it) => html`
           <button type="button" role="menuitem" data-menu-item=${it.action}
-            class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12px] text-ink transition-colors duration-120 hover:bg-raised">${it.label}</button>
+            class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12px] transition-colors duration-120 hover:bg-raised ${it.danger ? "text-[var(--k-negative)]" : "text-ink"}">${it.label}</button>
         `)}
       </div>
     `;

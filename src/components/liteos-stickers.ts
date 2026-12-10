@@ -43,7 +43,7 @@ const inkSwatch = (c: NoteInk) => NOTE_INK[c];
 const SNAP = 10;
 
 /** How far a hovered stacked note slides left. Fixed, so the desk stays still. */
-const PEEK_SHIFT = 200;
+const PEEK_SHIFT = 225;
 
 interface Box {
   l: number;
@@ -113,6 +113,8 @@ export class LiteOSStickers extends MachineElement {
   private heldPeek: string | null = null;
   /** Desktop right-click menu, positioned at the cursor. */
   private deskMenu: { x: number; y: number } | null = null;
+  /** Frontmost stacked card, refreshed each render; it never slides out. */
+  private stackTop: string | null = null;
 
   connectedCallback() {
     super.connectedCallback();
@@ -208,9 +210,10 @@ export class LiteOSStickers extends MachineElement {
     if (target.tagName === "TEXTAREA" || target.closest("button, [data-note-filename]")) return;
     if (s.pinned) return;
 
-    // A stacked card is buried, so the first press only slides it out; dragging
-    // begins on the next press, when the whole card is under the pointer.
-    if (s.stacked && this.heldPeek !== s.id) {
+    // A buried card is only a strip behind the one above it, so the first press
+    // slides it out; dragging begins on the next press, when the whole card is
+    // under the pointer. The front card is already exposed — it drags at once.
+    if (s.stacked && s.id !== this.stackTop && this.heldPeek !== s.id) {
       this.holdPeek(s.id);
       e.preventDefault();
       return;
@@ -652,10 +655,11 @@ export class LiteOSStickers extends MachineElement {
       return;
     }
 
-    // Nothing above matched: a plain click on a stacked card holds it out.
+    // Nothing above matched: a plain click on a buried card holds it out. The
+    // front card is already clear, so it has nothing to pin.
     const el = target.closest<HTMLElement>("[data-sticker]");
     const s = el?.dataset.id ? this.machine.stickers.find((x) => x.id === el.dataset.id) : undefined;
-    if (s?.stacked) this.holdPeek(s.id);
+    if (s?.stacked && s.id !== this.stackTop) this.holdPeek(s.id);
   };
 
   /**
@@ -719,7 +723,8 @@ export class LiteOSStickers extends MachineElement {
   private noteStyle(s: Sticker) {
     const w = s.w ?? NOTE_DEFAULT_W;
     const h = s.h ?? NOTE_DEFAULT_H;
-    const peek = s.stacked && (this.heldPeek === s.id || this.hoverPeek === s.id);
+    // The card on top of the pile is already in full view, so it never slides.
+    const peek = s.stacked && s.id !== this.stackTop && (this.heldPeek === s.id || this.hoverPeek === s.id);
     return [
       `left:${s.x * 100}%`,
       `top:${s.y * 100}%`,
@@ -745,6 +750,13 @@ export class LiteOSStickers extends MachineElement {
     // windows at z-[70], still under the dock. Archived notes are not drawn.
     const behind = m.deskNotes.filter((s) => !s.onTop);
     const front = m.deskNotes.filter((s) => s.onTop);
+
+    // The card drawn on top of the pile is fully visible as it is. Set before
+    // the notes render so noteStyle can leave it alone.
+    this.stackTop = m.deskNotes.reduce<{ id: string; z: number } | null>(
+      (top, s) => (s.stacked && (!top || (s.z ?? 0) > top.z) ? { id: s.id, z: s.z ?? 0 } : top),
+      null,
+    )?.id ?? null;
 
     return html`
       <div class="pointer-events-none absolute inset-x-0 top-0 z-0 overflow-hidden"

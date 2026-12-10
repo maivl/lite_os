@@ -547,6 +547,9 @@ export class Machine extends EventTarget {
   bringToFront(id: string): void {
     const s = this._stickers.find((x) => x.id === id);
     if (!s) return;
+    // A stacked note keeps the z its pile position gave it: raising it would
+    // leave the card sitting in its old fan slot while drawing over the rest.
+    if (s.stacked) return;
     const z = nextZ(this._stickers);
     this._stickers = [...this._stickers.filter((x) => x.id !== id), { ...s, z }];
     saveStickers(this._stickers);

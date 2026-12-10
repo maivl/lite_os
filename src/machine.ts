@@ -108,7 +108,7 @@ export class Machine extends EventTarget {
   private _bootStatus = "Initializing";
   private _bootProgress = 0;
   private _bootLogs: string[] = [];
-  private _winState: WinState = "maximized";
+  private _winState: WinState = "minimized";
   /** What "show desktop" hid, so a second press can put it back. */
   private _peekSaved: { win: WinState; files: boolean } | null = null;
   private _theme: Theme = resolveTheme();

@@ -281,7 +281,7 @@ export class LiteOSStickers extends MachineElement {
     // A press on bare desk releases a held-out card and closes the desk menu.
     // Presses inside a note keep it out (that is how the note stays readable);
     // a press on the menu itself must survive so its item can fire.
-    if (!target.closest("[data-sticker]")) {
+    if (!target.closest("[data-sticker]") && !target.closest("[data-note-menu]")) {
       if (this.heldPeek || this.hoverPeek) {
         this.heldPeek = null;
         this.hoverPeek = null;

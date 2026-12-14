@@ -73,6 +73,11 @@ interface Box {
 export class LiteOSStickers extends MachineElement {
   static properties = {
     machine: { attribute: false },
+    confirmingDelete: { state: true },
+    hoverPeek: { state: true },
+    heldPeek: { state: true },
+    deskMenu: { state: true },
+    noteMenu: { state: true },
   };
 
   declare machine: Machine;
@@ -89,7 +94,7 @@ export class LiteOSStickers extends MachineElement {
   } | null = null;
   private editingStarted: string | null = null;
   /** Note id whose delete is awaiting a second click to confirm. */
-  private confirmingDelete: string | null = null;
+  confirmingDelete: string | null = null;
   /**
    * Snap targets for the current drag, measured once on pointerdown. Re-measuring
    * every pointermove meant a getBoundingClientRect (+ getComputedStyle) for every
@@ -109,12 +114,12 @@ export class LiteOSStickers extends MachineElement {
    * click. Hover and click are tracked separately so moving the cursor away
    * from a clicked card does not snap it back; only a desk press does.
    */
-  private hoverPeek: string | null = null;
-  private heldPeek: string | null = null;
+  hoverPeek: string | null = null;
+  heldPeek: string | null = null;
   /** Per-note right-click menu, positioned at the cursor. */
-  private noteMenu: { x: number; y: number; id: string } | null = null;
+  noteMenu: { x: number; y: number; id: string } | null = null;
   /** Desktop right-click menu, positioned at the cursor. */
-  private deskMenu: { x: number; y: number } | null = null;
+  deskMenu: { x: number; y: number } | null = null;
   /** Frontmost stacked card, refreshed each render; it never slides out. */
   private stackTop: string | null = null;
 
@@ -898,6 +903,71 @@ export class LiteOSStickers extends MachineElement {
     }
   };
 
+  /** Toolbar buttons: top (hidden when stacked), pin, archive, delete. */
+  private renderNoteToolbar(s: Sticker, editing: boolean) {
+    return html`
+      <div class="ml-auto flex shrink-0 items-center gap-0.5 transition-opacity duration-120 ${editing ? "opacity-100" : "opacity-0 group-hover:opacity-100"}">
+        ${s.stacked ? nothing : html`
+          <button type="button" data-top=${s.id}
+            aria-label=${s.onTop ? "Lower note behind windows" : "Bring note above windows"}
+            title=${s.onTop ? "Cancel top" : "Bring to top"}
+            class="flex h-4 w-4 items-center justify-center rounded-chip ${s.onTop ? "text-black/70" : "text-black/40"} hover:bg-black/10 hover:text-black/80">
+            ${topGlyph(!!s.onTop)}
+          </button>
+        `}
+        <button type="button" data-pin=${s.id}
+          aria-label=${s.pinned ? "Unpin note" : "Pin note"} title=${s.pinned ? "Unpin" : "Pin in place"}
+          class="flex h-4 w-4 items-center justify-center rounded-chip ${s.pinned ? "text-black/70" : "text-black/40"} hover:bg-black/10 hover:text-black/80">
+          ${pinGlyph(s.pinned ? "solid" : "line")}
+        </button>
+        <button type="button" data-archive=${s.id}
+          aria-label="Archive note" title="Archive — take off the desk"
+          class="flex h-4 w-4 items-center justify-center rounded-chip text-black/40 hover:bg-black/10 hover:text-black/80">
+          ${archiveGlyph()}
+        </button>
+        ${this.confirmingDelete === s.id ? html`
+          <button type="button" data-delete=${s.id} aria-label="Confirm delete" title="Click again to delete"
+            class="flex h-4 w-4 items-center justify-center rounded-chip bg-[oklch(0.6_0.21_22)] text-white hover:brightness-110">
+            ${trashGlyph()}
+          </button>
+        ` : html`
+          <button type="button" data-delete=${s.id}
+            aria-label="Delete note" title="Delete"
+            class="flex h-4 w-4 items-center justify-center rounded-chip text-black/40 hover:bg-black/10 hover:text-black/80">
+            ${trashGlyph()}
+          </button>
+        `}
+      </div>
+    `;
+  }
+
+  /** Footer: color picker when editing, filename when idle. */
+  private renderNoteFooter(s: Sticker, editing: boolean) {
+    if (editing) return html`
+      <div class="flex shrink-0 flex-wrap items-center gap-0.5 pt-1.5">
+        ${NOTE_COLORS.map((c) => html`
+          <button type="button" data-note-color=${c.id} data-sticker-id=${s.id}
+            aria-label=${`Paper ${c.label}`} title=${c.label}
+            class="h-2.5 w-2.5 rounded-full border ${ (s.color ?? "paper") === c.id ? "border-black/60 ring-1 ring-black/30" : "border-black/15" }"
+            style=${`background:${swatch(c.id)}`}></button>
+        `)}
+        <span class="mx-0.5 h-2.5 w-px shrink-0 bg-black/15" aria-hidden="true"></span>
+        ${NOTE_INKS.map((c) => html`
+          <button type="button" data-note-ink=${c.id} data-sticker-id=${s.id}
+            aria-label=${`Ink ${c.label}`} title=${c.label}
+            class="h-2.5 w-2.5 rounded-full border ${ (s.ink ?? "ink") === c.id ? "border-black/60 ring-1 ring-black/30" : "border-black/15" }"
+            style=${`background:${inkSwatch(c.id)}`}></button>
+        `)}
+      </div>
+    `;
+    return html`
+      <div data-note-filename title="Click to select, drag to pick characters"
+        class="absolute bottom-1 left-3.5 max-w-[calc(100%-2.5rem)] select-text truncate font-mono text-[9px] text-black/35 opacity-0 transition-opacity duration-120 group-hover:opacity-100 group-focus-within:opacity-100">
+        ${noteFilename(s.id)}
+      </div>
+    `;
+  }
+
   private renderNote(s: Sticker) {
     const editing = this.machine.editingId === s.id;
     const peeked = s.stacked && (this.heldPeek === s.id || this.hoverPeek === s.id);
@@ -913,38 +983,7 @@ export class LiteOSStickers extends MachineElement {
             <span class="flex items-center gap-1 text-[10px] font-medium uppercase tracking-wide text-black/35">
               ${s.pinned ? pinGlyph("solid") : nothing}
             </span>
-            <div class="ml-auto flex shrink-0 items-center gap-0.5 transition-opacity duration-120 ${editing ? "opacity-100" : "opacity-0 group-hover:opacity-100"}">
-              ${s.stacked ? nothing : html`
-                <button type="button" data-top=${s.id}
-                  aria-label=${s.onTop ? "Lower note behind windows" : "Bring note above windows"}
-                  title=${s.onTop ? "Cancel top" : "Bring to top"}
-                  class="flex h-4 w-4 items-center justify-center rounded-chip ${s.onTop ? "text-black/70" : "text-black/40"} hover:bg-black/10 hover:text-black/80">
-                  ${topGlyph(!!s.onTop)}
-                </button>
-              `}
-              <button type="button" data-pin=${s.id}
-                aria-label=${s.pinned ? "Unpin note" : "Pin note"} title=${s.pinned ? "Unpin" : "Pin in place"}
-                class="flex h-4 w-4 items-center justify-center rounded-chip ${s.pinned ? "text-black/70" : "text-black/40"} hover:bg-black/10 hover:text-black/80">
-                ${pinGlyph(s.pinned ? "solid" : "line")}
-              </button>
-              <button type="button" data-archive=${s.id}
-                aria-label="Archive note" title="Archive — take off the desk"
-                class="flex h-4 w-4 items-center justify-center rounded-chip text-black/40 hover:bg-black/10 hover:text-black/80">
-                ${archiveGlyph()}
-              </button>
-              ${this.confirmingDelete === s.id ? html`
-                <button type="button" data-delete=${s.id} aria-label="Confirm delete" title="Click again to delete"
-                  class="flex h-4 w-4 items-center justify-center rounded-chip bg-[oklch(0.6_0.21_22)] text-white hover:brightness-110">
-                  ${trashGlyph()}
-                </button>
-              ` : html`
-                <button type="button" data-delete=${s.id}
-                  aria-label="Delete note" title="Delete"
-                  class="flex h-4 w-4 items-center justify-center rounded-chip text-black/40 hover:bg-black/10 hover:text-black/80">
-                  ${trashGlyph()}
-                </button>
-              `}
-            </div>
+            ${this.renderNoteToolbar(s, editing)}
           </div>
           ${editing ? html`
             <textarea data-note-text spellcheck="false" aria-label="Note text"
@@ -953,28 +992,7 @@ export class LiteOSStickers extends MachineElement {
             <div data-note-rendered
               class="md-body min-h-0 flex-1 overflow-auto break-words pb-[14px] text-[13px] leading-relaxed outline-none ${s.pinned ? "cursor-default" : "cursor-grab"}"></div>
           `}
-          ${editing ? html`
-            <div class="flex shrink-0 flex-wrap items-center gap-0.5 pt-1.5">
-              ${NOTE_COLORS.map((c) => html`
-                <button type="button" data-note-color=${c.id} data-sticker-id=${s.id}
-                  aria-label=${`Paper ${c.label}`} title=${c.label}
-                  class="h-2.5 w-2.5 rounded-full border ${ (s.color ?? "paper") === c.id ? "border-black/60 ring-1 ring-black/30" : "border-black/15" }"
-                  style=${`background:${swatch(c.id)}`}></button>
-              `)}
-              <span class="mx-0.5 h-2.5 w-px shrink-0 bg-black/15" aria-hidden="true"></span>
-              ${NOTE_INKS.map((c) => html`
-                <button type="button" data-note-ink=${c.id} data-sticker-id=${s.id}
-                  aria-label=${`Ink ${c.label}`} title=${c.label}
-                  class="h-2.5 w-2.5 rounded-full border ${ (s.ink ?? "ink") === c.id ? "border-black/60 ring-1 ring-black/30" : "border-black/15" }"
-                  style=${`background:${inkSwatch(c.id)}`}></button>
-              `)}
-            </div>
-          ` : html`
-            <div data-note-filename title="Click to select, drag to pick characters"
-              class="absolute bottom-1 left-3.5 max-w-[calc(100%-2.5rem)] select-text truncate font-mono text-[9px] text-black/35 opacity-0 transition-opacity duration-120 group-hover:opacity-100 group-focus-within:opacity-100">
-              ${noteFilename(s.id)}
-            </div>
-          `}
+          ${this.renderNoteFooter(s, editing)}
           <span data-resize aria-label="Resize note" title=${s.pinned ? "Pinned" : "Resize"}
             class="absolute bottom-0 right-0 h-4 w-4 transition-opacity duration-120 ${s.pinned ? "cursor-not-allowed opacity-30" : "cursor-nwse-resize opacity-0 group-hover:opacity-100"}">
             <svg viewBox="0 0 16 16" class="h-4 w-4 text-black/25" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M5 13L13 5M9 13l4-4" /></svg>

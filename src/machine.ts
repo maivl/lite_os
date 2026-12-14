@@ -2,6 +2,13 @@ import { createTailscaleConfig, handleTailscaleEvent, openTailscaleLogin, tailsc
 import { WISP_CHOICES, hasOwnWispServer, loadWispChoice, saveWispChoice, selectedWispUrl, wispServers } from "./network";
 import { loadGitSettings, noteFilename, noteToMarkdown, saveGitSettings, type GitSettings } from "./git-settings";
 import {
+  gridLayout,
+  relayoutStacked,
+  ringSpot,
+  stackLayout,
+  unstackPosition,
+} from "./sticker-layout";
+import {
   NOTE_COLORS,
   NOTE_DEFAULT_H,
   NOTE_DEFAULT_W,
@@ -107,11 +114,6 @@ const newPtyId = () => `pty-${++tabSeq}`;
  *   tab-attached      { id }          a pty tab got its shell
  *   tab-error         { id, message } a pty could not start
  */
-const STACK_STEP = 12;
-const STACK_MAX_OFFSET = 72;
-const STACK_RIGHT_INSET = 18;
-const STACK_TOP_INSET = 18;
-
 export class Machine extends EventTarget {
   private _phase: Phase = "booting";
   private _bootStatus = "Initializing";
@@ -155,7 +157,7 @@ export class Machine extends EventTarget {
   private gitSignature = "";
   private worker: Worker | null = null;
   private attached = new Set<string>();
-  private execPending = new Map<string, { resolve: (r: ExecReply) => void; reject: (e: Error) => void }>();
+  private execPending = new Map<string, { resolve: (r: ExecReply) => void; reject: (e: Error) => void; timer?: ReturnType<typeof setTimeout> }>();
   private execSeq = 0;
   private tsPoll: ReturnType<typeof setInterval> | null = null;
   private bootTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -278,6 +280,7 @@ export class Machine extends EventTarget {
           const pending = this.execPending.get(msg.id as string);
           if (pending) {
             this.execPending.delete(msg.id as string);
+            if (pending.timer) clearTimeout(pending.timer);
             if (msg.ok) pending.resolve(msg.result as ExecReply);
             else pending.reject(new Error(String(msg.message)));
           }
@@ -336,6 +339,12 @@ export class Machine extends EventTarget {
     if (this.bootTimeout) clearTimeout(this.bootTimeout);
     if (this.gitWatch) { clearInterval(this.gitWatch); this.gitWatch = null; }
     this.stopTsPoll();
+    // Reject all pending exec promises so callers don't hang forever.
+    for (const [, entry] of this.execPending) {
+      if (entry.timer) clearTimeout(entry.timer);
+      entry.reject(new Error("disposed"));
+    }
+    this.execPending.clear();
     this.worker?.terminate();
     this.worker = null;
     this.attached.clear();
@@ -395,10 +404,11 @@ export class Machine extends EventTarget {
     if (!this.worker) return Promise.reject(new Error("VM not running"));
     const id = `exec-${++this.execSeq}`;
     return new Promise<ExecReply>((resolve, reject) => {
-      this.execPending.set(id, { resolve, reject });
+      const entry: { resolve: (r: ExecReply) => void; reject: (e: Error) => void; timer?: ReturnType<typeof setTimeout> } = { resolve, reject };
+      this.execPending.set(id, entry);
       this.worker!.postMessage({ type: "exec", id, command, ...opts });
       if (opts?.timeout) {
-        setTimeout(() => {
+        entry.timer = setTimeout(() => {
           if (this.execPending.delete(id)) reject(new Error("exec timed out"));
         }, opts.timeout + 2000);
       }
@@ -497,15 +507,7 @@ export class Machine extends EventTarget {
     };
   }
 
-  /** Golden-angle ring placement so successive new notes spread out. */
-  private ringSpot(n: number): { x: number; y: number } {
-    const ring = 0.09 + (n % 6) * 0.055;
-    const angle = n * 2.399963;
-    return {
-      x: Math.min(0.82, Math.max(0.18, 0.5 + Math.cos(angle) * ring)),
-      y: Math.min(0.78, Math.max(0.2, 0.46 + Math.sin(angle) * ring)),
-    };
-  }
+
 
   addNote(color: NoteColor, x: number, y: number): string {
     const note = createNote(color, x, y, nextZ(this._stickers), nextOrder(this._stickers));
@@ -527,7 +529,7 @@ export class Machine extends EventTarget {
       x = at.x;
       y = at.y;
     } else {
-      const spot = this.ringSpot(n);
+      const spot = ringSpot(n);
       x = spot.x;
       y = spot.y;
     }
@@ -602,56 +604,8 @@ export class Machine extends EventTarget {
    * a floor) so every note stays visible. z follows creation order.
    */
   arrangeNotesGrid(): void {
-    // Stacked notes stay in the corner; only free notes participate in the grid.
-    const deskNotes = this._stickers.filter((s) => !s.archived && !s.stacked);
-    if (!deskNotes.length) return;
     const { w: dw, h: dh } = this.deskSize();
-    const gap = 14;
-    const margin = 16;
-    const availW = Math.max(1, dw - margin * 2);
-    const availH = Math.max(1, dh - margin * 2);
-
-    const ordered = deskNotes.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-    const n = ordered.length;
-
-    // Pick the largest scale (1 = default size) whose grid fits the desk. Never
-    // ask for more columns than there are notes, or two notes on a wide screen
-    // would sit in the first two of four slots and still look bunched up.
-    const colsFor = (w: number) => Math.max(1, Math.min(n, Math.floor((availW + gap) / (w + gap))));
-    const rowsFor = (cols: number) => Math.ceil(n / cols);
-    let scale = 1;
-    while (scale > 0.55) {
-      const w = Math.max(NOTE_MIN_W, NOTE_DEFAULT_W * scale);
-      const h = Math.max(NOTE_MIN_H, NOTE_DEFAULT_H * scale);
-      const cols = colsFor(w);
-      const fits = rowsFor(cols) * h + (rowsFor(cols) - 1) * gap <= availH;
-      if (fits) break;
-      scale -= 0.05;
-    }
-
-    const w = Math.max(NOTE_MIN_W, Math.round(NOTE_DEFAULT_W * scale));
-    const h = Math.max(NOTE_MIN_H, Math.round(NOTE_DEFAULT_H * scale));
-    const cols = colsFor(w);
-    const rows = rowsFor(cols);
-
-    // Centre the block so the arrangement reads as one composed group rather
-    // than a pile shoved into a corner.
-    const usedW = cols * w + (cols - 1) * gap;
-    const startX = margin + Math.max(0, (availW - usedW) / 2);
-    const usedH = rows * h + (rows - 1) * gap;
-    const startY = margin + Math.max(0, (availH - usedH) / 2);
-
-    const laid = ordered.map((s, i) => {
-      const col = i % cols;
-      const row = Math.floor(i / cols);
-      const left = Math.min(startX + col * (w + gap), Math.max(0, dw - w));
-      const top = Math.min(startY + row * (h + gap), Math.max(0, dh - h));
-      return { ...s, w, h, x: left / dw, y: top / dh, z: i + 1 };
-    });
-
-    // Stacked notes are left untouched in the corner.
-    const stacked = this._stickers.filter((s) => !s.archived && s.stacked);
-    this.commitStickers([...laid, ...stacked, ...this._stickers.filter((s) => s.archived)]);
+    this.commitStickers(gridLayout(this._stickers, dw, dh));
   }
 
   /**
@@ -663,28 +617,8 @@ export class Machine extends EventTarget {
    * selected card out to the left without touching the pile's geometry.
    */
   stackNotesCorner(): void {
-    const deskNotes = this._stickers.filter((s) => !s.archived);
-    if (!deskNotes.length) return;
     const { w: dw, h: dh } = this.deskSize();
-
-    const step = STACK_STEP;
-    const maxOffset = STACK_MAX_OFFSET;
-    const rightInset = STACK_RIGHT_INSET;
-    const topInset = STACK_TOP_INSET;
-    const count = deskNotes.length;
-    const ordered = deskNotes.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-
-    const stacked = ordered.map((s, i) => {
-      const w = s.w ?? NOTE_DEFAULT_W;
-      const h = s.h ?? NOTE_DEFAULT_H;
-      // The newest (i = count-1) sits flush in the corner; older ones fan out.
-      const back = Math.min(maxOffset, (count - 1 - i) * step);
-      const left = Math.max(0, Math.min(dw - w - rightInset, dw - w - rightInset - back));
-      const top = Math.max(0, Math.min(dh - h, topInset + back));
-      return { ...s, x: left / dw, y: top / dh, z: i + 1, stacked: true };
-    });
-
-    this.commitStickers([...stacked, ...this._stickers.filter((s) => s.archived)]);
+    this.commitStickers(stackLayout(this._stickers, dw, dh));
   }
 
   /**
@@ -694,27 +628,7 @@ export class Machine extends EventTarget {
    */
   private relayoutStack(list: Sticker[]): Sticker[] {
     const { w: dw, h: dh } = this.deskSize();
-    const step = STACK_STEP;
-    const maxOffset = STACK_MAX_OFFSET;
-    const rightInset = STACK_RIGHT_INSET;
-    const topInset = STACK_TOP_INSET;
-
-    const stackedNotes = list.filter((s) => !s.archived && s.stacked);
-    if (!stackedNotes.length) return list;
-
-    const ordered = stackedNotes.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-    const count = ordered.length;
-    const repositioned = ordered.map((s, i) => {
-      const w = s.w ?? NOTE_DEFAULT_W;
-      const h = s.h ?? NOTE_DEFAULT_H;
-      const back = Math.min(maxOffset, (count - 1 - i) * step);
-      const left = Math.max(0, Math.min(dw - w - rightInset, dw - w - rightInset - back));
-      const top = Math.max(0, Math.min(dh - h, topInset + back));
-      return { ...s, x: left / dw, y: top / dh, z: i + 1 };
-    });
-
-    const stackedIds = new Set(repositioned.map((s) => s.id));
-    return [...repositioned, ...list.filter((s) => !stackedIds.has(s.id))];
+    return relayoutStacked(list, dw, dh);
   }
 
   /** Stack a single note in the top-right corner, then re-layout the whole stack. */
@@ -734,8 +648,10 @@ export class Machine extends EventTarget {
     const { w: dw, h: dh } = this.deskSize();
     // Place the freed note on the left side, well clear of the top-right stack.
     const h = note.h ?? NOTE_DEFAULT_H;
-    const safeX = STACK_RIGHT_INSET / dw;
-    const safeY = Math.max(0, Math.min(1 - h / dh, 0.3));
+    const pos = unstackPosition(dw, dh, h);
+    const safeX = pos.x;
+    const safeY = pos.y;
+
     const unmarked = this._stickers.map((s) =>
       s.id === id ? { ...s, stacked: false, x: safeX, y: safeY } : s,
     );
@@ -959,7 +875,7 @@ export class Machine extends EventTarget {
   /** A new note standing in for a .md file that appeared in the repo. */
   private noteFromFile(id: string, text: string): Sticker {
     const n = this._stickers.length;
-    const spot = this.ringSpot(n);
+    const spot = ringSpot(n);
     return {
       ...createNote(NOTE_COLORS[n % NOTE_COLORS.length].id, 0.5, 0.5, nextZ(this._stickers), nextOrder(this._stickers)),
       id,

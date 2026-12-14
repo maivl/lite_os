@@ -914,12 +914,14 @@ export class LiteOSStickers extends MachineElement {
               ${s.pinned ? pinGlyph("solid") : nothing}
             </span>
             <div class="ml-auto flex shrink-0 items-center gap-0.5 transition-opacity duration-120 ${editing ? "opacity-100" : "opacity-0 group-hover:opacity-100"}">
-              <button type="button" data-top=${s.id}
-                aria-label=${s.onTop ? "Lower note behind windows" : "Bring note above windows"}
-                title=${s.onTop ? "Cancel top" : "Bring to top"}
-                class="flex h-4 w-4 items-center justify-center rounded-chip ${s.onTop ? "text-black/70" : "text-black/40"} hover:bg-black/10 hover:text-black/80">
-                ${topGlyph(!!s.onTop)}
-              </button>
+              ${s.stacked ? nothing : html`
+                <button type="button" data-top=${s.id}
+                  aria-label=${s.onTop ? "Lower note behind windows" : "Bring note above windows"}
+                  title=${s.onTop ? "Cancel top" : "Bring to top"}
+                  class="flex h-4 w-4 items-center justify-center rounded-chip ${s.onTop ? "text-black/70" : "text-black/40"} hover:bg-black/10 hover:text-black/80">
+                  ${topGlyph(!!s.onTop)}
+                </button>
+              `}
               <button type="button" data-pin=${s.id}
                 aria-label=${s.pinned ? "Unpin note" : "Pin note"} title=${s.pinned ? "Unpin" : "Pin in place"}
                 class="flex h-4 w-4 items-center justify-center rounded-chip ${s.pinned ? "text-black/70" : "text-black/40"} hover:bg-black/10 hover:text-black/80">

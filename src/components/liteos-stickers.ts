@@ -14,7 +14,7 @@ import {
   type NoteInk,
   type Sticker,
 } from "../stickers";
-import { pinGlyph, topGlyph, trashGlyph, archiveGlyph, stickerGlyph, gridGlyph, stackGlyph, gitGlyph } from "./sticker-icons";
+import { pinGlyph, topGlyph, trashGlyph, archiveGlyph, stickerGlyph, gridGlyph, stackGlyph, gitGlyph, docGlyph } from "./sticker-icons";
 import { noteFilename } from "../git-settings";
 import { applyMarkdown } from "./markdown-view";
 
@@ -111,6 +111,8 @@ export class LiteOSStickers extends MachineElement {
    */
   private hoverPeek: string | null = null;
   private heldPeek: string | null = null;
+  /** Per-note right-click menu, positioned at the cursor. */
+  private noteMenu: { x: number; y: number; id: string } | null = null;
   /** Desktop right-click menu, positioned at the cursor. */
   private deskMenu: { x: number; y: number } | null = null;
   /** Frontmost stacked card, refreshed each render; it never slides out. */
@@ -182,9 +184,9 @@ export class LiteOSStickers extends MachineElement {
     const s = this.machine.stickers.find((x) => x.id === el.dataset.id);
     if (!s) return;
 
-    // Resize handle: corner grip. A pinned note is locked, so the grip is dead.
+    // Resize handle: corner grip. A pinned or stacked note is locked.
     if (target.closest("[data-resize]")) {
-      if (s.pinned) return;
+      if (s.pinned || s.stacked) return;
       e.preventDefault();
       e.stopPropagation();
       el.setPointerCapture?.(e.pointerId);
@@ -219,19 +221,15 @@ export class LiteOSStickers extends MachineElement {
       return;
     }
 
-    const rect = el.getBoundingClientRect();
+    // A stacked note stays in the corner — no drag, no resize.
+    // Use the right-click menu (Stack out of corner) to unstack first.
     if (s.stacked) {
-      // The card is drawn shifted left by a transform. Drop it out of the pile
-      // at exactly where it looks right now, so removing the transform does not
-      // make it jump sideways.
-      const desk = this.deskRect();
-      this.hoverPeek = null;
-      this.heldPeek = null;
-      if (desk) this.machine.moveSticker(s.id, (rect.left - desk.left) / desk.width, (rect.top - desk.top) / desk.height);
-      this.drag = { id: s.id, dx: e.clientX - rect.left, dy: e.clientY - rect.top, moved: false };
-    } else {
-      this.drag = { id: s.id, dx: e.clientX - rect.left, dy: e.clientY - rect.top, moved: false };
+      e.preventDefault();
+      return;
     }
+
+    const rect = el.getBoundingClientRect();
+    this.drag = { id: s.id, dx: e.clientX - rect.left, dy: e.clientY - rect.top, moved: false };
     this.buildSnapTargets(s.id);
     const dr = this.deskRect();
     if (dr) this.syncGuideHost(dr);
@@ -293,6 +291,11 @@ export class LiteOSStickers extends MachineElement {
         this.deskMenu = null;
         this.requestUpdate();
       }
+    }
+    // Close the per-note menu on any press outside it.
+    if (this.noteMenu && !target.closest("[data-note-menu]")) {
+      this.noteMenu = null;
+      this.requestUpdate();
     }
 
     const editingId = this.machine?.editingId;
@@ -534,25 +537,33 @@ export class LiteOSStickers extends MachineElement {
    */
   private onWindowContextMenu = (e: MouseEvent) => {
     const target = e.target as HTMLElement;
-    // Bare desk. #desktop is pointer-events-none, so a press on empty desk
-    // actually lands on the wallpaper painted under it; both mean "the desk".
-    // The dock and windows are elsewhere in the tree, so they keep their menus.
     const onDesk = !!target.closest("#desktop, .kde-wallpaper");
-    const onNote = !!target.closest("[data-sticker]");
+    const onNoteEl = target.closest<HTMLElement>("[data-sticker]");
     const onWindow = !!target.closest("[data-window]");
     const onMenu = !!target.closest("[role=menu]");
-    if (!onDesk || onNote || onWindow || onMenu) {
+    // Right-click on a note: open the per-note menu.
+    if (onNoteEl && !onWindow && !onMenu) {
+      e.preventDefault();
+      this.deskMenu = null;
+      this.noteMenu = { x: e.clientX, y: e.clientY, id: onNoteEl.dataset.id! };
+      this.requestUpdate();
+      return;
+    }
+    if (!onDesk || onWindow || onMenu) {
       if (this.deskMenu) { this.deskMenu = null; this.requestUpdate(); }
+      if (this.noteMenu) { this.noteMenu = null; this.requestUpdate(); }
       return;
     }
     e.preventDefault();
+    this.noteMenu = null;
     this.deskMenu = { x: e.clientX, y: e.clientY };
     this.requestUpdate();
   };
 
   private onWindowKeyDown = (e: KeyboardEvent) => {
-    if (e.key === "Escape" && this.deskMenu) {
+    if (e.key === "Escape" && (this.deskMenu || this.noteMenu)) {
       this.deskMenu = null;
+      this.noteMenu = null;
       this.requestUpdate();
     }
   };
@@ -573,7 +584,6 @@ export class LiteOSStickers extends MachineElement {
     switch (id) {
       case "new-note": m.newNote(at ? this.noteSpotAt(at) : undefined); break;
       case "arrange-grid": m.arrangeNotesGrid(); break;
-      case "arrange-stack": m.stackNotesCorner(); break;
       case "notes-git": m.toggleNoteGit(); break;
       case "push-notes": void m.gitSyncAll(); break;
     }
@@ -612,6 +622,11 @@ export class LiteOSStickers extends MachineElement {
       this.onDeskMenuClick(e);
       return;
     }
+    // The per-note menu item closes the menu (see onNoteMenuClick).
+    if (target.closest("[data-note-menu-item]")) {
+      this.onNoteMenuClick(e);
+      return;
+    }
 
     // A click on a stacked card pins it out until the desk is pressed. Any
     // click on a control inside it still works as before, so this comes last
@@ -635,7 +650,6 @@ export class LiteOSStickers extends MachineElement {
       const id = top.dataset.top;
       if (id) {
         const s = this.machine.stickers.find((x) => x.id === id);
-        if (s?.pinned) return;
         // Dropping a note back behind the windows should not leave a caret on
         // it that the user can no longer see or reach.
         if (s?.onTop && this.machine.editingId === id) this.machine.editSticker(null);
@@ -657,7 +671,6 @@ export class LiteOSStickers extends MachineElement {
     if (archive) {
       const id = archive.dataset.archive;
       if (!id) return;
-      if (this.machine.stickers.find((s) => s.id === id)?.pinned) return;
       this.machine.archiveSticker(id);
       return;
     }
@@ -665,7 +678,6 @@ export class LiteOSStickers extends MachineElement {
     if (del) {
       const id = del.dataset.delete;
       if (!id) return;
-      if (this.machine.stickers.find((s) => s.id === id)?.pinned) return;
       if (this.confirmingDelete === id) {
         // Second click confirms: drop the note and its file.
         this.confirmingDelete = null;
@@ -798,6 +810,7 @@ export class LiteOSStickers extends MachineElement {
         ${front.map((s) => this.renderNote(s))}
       </div>
       ${this.renderDeskMenu()}
+      ${this.renderNoteMenu()}
     `;
   }
 
@@ -827,7 +840,6 @@ export class LiteOSStickers extends MachineElement {
         <div class="my-1 h-px bg-line" role="separator"></div>
         ${group("Arrange", html`
           ${item("arrange-grid", gridGlyph(), "Spread out in a grid", !hasNotes)}
-          ${item("arrange-stack", stackGlyph(), "Stack in corner", !hasNotes)}
         `)}
         <div class="my-1 h-px bg-line" role="separator"></div>
         ${group("Notes", html`
@@ -837,6 +849,54 @@ export class LiteOSStickers extends MachineElement {
       </div>
     `;
   }
+
+  /** The per-note context menu: stack this note in the corner. */
+  private renderNoteMenu() {
+    if (!this.noteMenu) return nothing;
+    const { x, y, id } = this.noteMenu;
+    const note = this.machine.stickers.find((s) => s.id === id);
+    const isStacked = !!note?.stacked;
+    const item = (mid: string, icon: unknown, label: string) => html`
+      <button type="button" role="menuitem" data-note-menu-item=${mid}
+        class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12px] text-ink hover:bg-raised">
+        ${icon}<span>${label}</span>
+      </button>
+    `;
+    return html`
+      <div role="menu" aria-label="Note" data-note-menu
+        class="pointer-events-auto fixed z-[320] min-w-[198px] overflow-hidden rounded-panel border border-line bg-surface py-1 shadow-popup"
+        style=${`left:${x}px; top:${y}px`}>
+        <div role="group" aria-label="Note">
+          <div class="px-3 pb-0.5 pt-1.5 text-[10px] font-medium uppercase tracking-wide text-subtle">Note</div>
+          ${item("note-edit", docGlyph(), "Edit")}
+        </div>
+        <div class="my-1 h-px bg-line" role="separator"></div>
+        <div role="group" aria-label="Arrange">
+          <div class="px-3 pb-0.5 pt-1.5 text-[10px] font-medium uppercase tracking-wide text-subtle">Arrange</div>
+          ${isStacked
+            ? item("note-unstack", stackGlyph(), "Stack out of corner")
+            : item("note-stack", stackGlyph(), "Stack in corner")}
+        </div>
+      </div>
+    `;
+  }
+
+  /** Run a note-menu entry. */
+  private onNoteMenuClick = (e: Event) => {
+    const btn = (e.target as HTMLElement).closest<HTMLElement>("[data-note-menu-item]");
+    if (!btn) return;
+    const mid = btn.dataset.noteMenuItem;
+    const id = this.noteMenu?.id;
+    this.noteMenu = null;
+    this.requestUpdate();
+    const m = this.machine;
+    if (!m || !id) return;
+    switch (mid) {
+      case "note-edit": m.editSticker(id); break;
+      case "note-stack": m.stackNoteCorner(id); break;
+      case "note-unstack": m.unstackNoteCorner(id); break;
+    }
+  };
 
   private renderNote(s: Sticker) {
     const editing = this.machine.editingId === s.id;
@@ -853,28 +913,11 @@ export class LiteOSStickers extends MachineElement {
             <span class="flex items-center gap-1 text-[10px] font-medium uppercase tracking-wide text-black/35">
               ${s.pinned ? pinGlyph("solid") : nothing}
             </span>
-            ${editing ? html`
-              <div class="flex min-w-0 flex-1 flex-wrap items-center gap-0.5">
-                ${NOTE_COLORS.map((c) => html`
-                  <button type="button" data-note-color=${c.id} data-sticker-id=${s.id}
-                    aria-label=${`Paper ${c.label}`} title=${c.label}
-                    class="h-2.5 w-2.5 rounded-full border ${ (s.color ?? "paper") === c.id ? "border-black/60 ring-1 ring-black/30" : "border-black/15" }"
-                    style=${`background:${swatch(c.id)}`}></button>
-                `)}
-                <span class="mx-0.5 h-2.5 w-px shrink-0 bg-black/15" aria-hidden="true"></span>
-                ${NOTE_INKS.map((c) => html`
-                  <button type="button" data-note-ink=${c.id} data-sticker-id=${s.id}
-                    aria-label=${`Ink ${c.label}`} title=${c.label}
-                    class="h-2.5 w-2.5 rounded-full border ${ (s.ink ?? "ink") === c.id ? "border-black/60 ring-1 ring-black/30" : "border-black/15" }"
-                    style=${`background:${inkSwatch(c.id)}`}></button>
-                `)}
-              </div>
-            ` : nothing}
             <div class="ml-auto flex shrink-0 items-center gap-0.5 transition-opacity duration-120 ${editing ? "opacity-100" : "opacity-0 group-hover:opacity-100"}">
-              <button type="button" data-top=${s.id} ?disabled=${s.pinned}
+              <button type="button" data-top=${s.id}
                 aria-label=${s.onTop ? "Lower note behind windows" : "Bring note above windows"}
-                title=${s.pinned ? "Pinned" : s.onTop ? "Cancel top" : "Bring to top"}
-                class="flex h-4 w-4 items-center justify-center rounded-chip ${s.onTop ? "text-black/70" : "text-black/40"} hover:bg-black/10 hover:text-black/80 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-black/40">
+                title=${s.onTop ? "Cancel top" : "Bring to top"}
+                class="flex h-4 w-4 items-center justify-center rounded-chip ${s.onTop ? "text-black/70" : "text-black/40"} hover:bg-black/10 hover:text-black/80">
                 ${topGlyph(!!s.onTop)}
               </button>
               <button type="button" data-pin=${s.id}
@@ -882,9 +925,9 @@ export class LiteOSStickers extends MachineElement {
                 class="flex h-4 w-4 items-center justify-center rounded-chip ${s.pinned ? "text-black/70" : "text-black/40"} hover:bg-black/10 hover:text-black/80">
                 ${pinGlyph(s.pinned ? "solid" : "line")}
               </button>
-              <button type="button" data-archive=${s.id} ?disabled=${s.pinned}
-                aria-label="Archive note" title=${s.pinned ? "Pinned" : "Archive — take off the desk"}
-                class="flex h-4 w-4 items-center justify-center rounded-chip text-black/40 hover:bg-black/10 hover:text-black/80 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-black/40">
+              <button type="button" data-archive=${s.id}
+                aria-label="Archive note" title="Archive — take off the desk"
+                class="flex h-4 w-4 items-center justify-center rounded-chip text-black/40 hover:bg-black/10 hover:text-black/80">
                 ${archiveGlyph()}
               </button>
               ${this.confirmingDelete === s.id ? html`
@@ -893,9 +936,9 @@ export class LiteOSStickers extends MachineElement {
                   ${trashGlyph()}
                 </button>
               ` : html`
-                <button type="button" data-delete=${s.id} ?disabled=${s.pinned}
-                  aria-label="Delete note" title=${s.pinned ? "Pinned" : "Delete"}
-                  class="flex h-4 w-4 items-center justify-center rounded-chip text-black/40 hover:bg-black/10 hover:text-black/80 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-black/40">
+                <button type="button" data-delete=${s.id}
+                  aria-label="Delete note" title="Delete"
+                  class="flex h-4 w-4 items-center justify-center rounded-chip text-black/40 hover:bg-black/10 hover:text-black/80">
                   ${trashGlyph()}
                 </button>
               `}
@@ -908,7 +951,23 @@ export class LiteOSStickers extends MachineElement {
             <div data-note-rendered
               class="md-body min-h-0 flex-1 overflow-auto break-words pb-[14px] text-[13px] leading-relaxed outline-none ${s.pinned ? "cursor-default" : "cursor-grab"}"></div>
           `}
-          ${editing ? nothing : html`
+          ${editing ? html`
+            <div class="flex shrink-0 flex-wrap items-center gap-0.5 pt-1.5">
+              ${NOTE_COLORS.map((c) => html`
+                <button type="button" data-note-color=${c.id} data-sticker-id=${s.id}
+                  aria-label=${`Paper ${c.label}`} title=${c.label}
+                  class="h-2.5 w-2.5 rounded-full border ${ (s.color ?? "paper") === c.id ? "border-black/60 ring-1 ring-black/30" : "border-black/15" }"
+                  style=${`background:${swatch(c.id)}`}></button>
+              `)}
+              <span class="mx-0.5 h-2.5 w-px shrink-0 bg-black/15" aria-hidden="true"></span>
+              ${NOTE_INKS.map((c) => html`
+                <button type="button" data-note-ink=${c.id} data-sticker-id=${s.id}
+                  aria-label=${`Ink ${c.label}`} title=${c.label}
+                  class="h-2.5 w-2.5 rounded-full border ${ (s.ink ?? "ink") === c.id ? "border-black/60 ring-1 ring-black/30" : "border-black/15" }"
+                  style=${`background:${inkSwatch(c.id)}`}></button>
+              `)}
+            </div>
+          ` : html`
             <div data-note-filename title="Click to select, drag to pick characters"
               class="absolute bottom-1 left-3.5 max-w-[calc(100%-2.5rem)] select-text truncate font-mono text-[9px] text-black/35 opacity-0 transition-opacity duration-120 group-hover:opacity-100 group-focus-within:opacity-100">
               ${noteFilename(s.id)}

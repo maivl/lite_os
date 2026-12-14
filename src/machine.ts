@@ -573,7 +573,8 @@ export class Machine extends EventTarget {
    * a floor) so every note stays visible. z follows creation order.
    */
   arrangeNotesGrid(): void {
-    const deskNotes = this._stickers.filter((s) => !s.archived);
+    // Stacked notes stay in the corner; only free notes participate in the grid.
+    const deskNotes = this._stickers.filter((s) => !s.archived && !s.stacked);
     if (!deskNotes.length) return;
     const desk = document.getElementById("desktop");
     const dw = desk?.clientWidth ?? window.innerWidth;
@@ -621,7 +622,9 @@ export class Machine extends EventTarget {
       return { ...s, w, h, x: left / dw, y: top / dh, z: i + 1 };
     });
 
-    this.commitStickers([...this.clearStacked(laid), ...this._stickers.filter((s) => s.archived)]);
+    // Stacked notes are left untouched in the corner.
+    const stacked = this._stickers.filter((s) => !s.archived && s.stacked);
+    this.commitStickers([...laid, ...stacked, ...this._stickers.filter((s) => s.archived)]);
   }
 
   /**
@@ -659,6 +662,65 @@ export class Machine extends EventTarget {
     this.commitStickers([...stacked, ...this._stickers.filter((s) => s.archived)]);
   }
 
+  /**
+   * Re-arrange all stacked notes in the top-right corner with the same offset
+   * pattern as stackNotesCorner: newest flush, older ones fan out down-left.
+   * Non-stacked notes are left untouched. Returns a new list.
+   */
+  private relayoutStack(list: Sticker[]): Sticker[] {
+    const desk = document.getElementById("desktop");
+    const dw = desk?.clientWidth ?? window.innerWidth;
+    const dh = desk?.clientHeight ?? Math.max(320, window.innerHeight - 60);
+    const step = 12;
+    const maxOffset = 72;
+    const rightInset = 18;
+    const topInset = 18;
+
+    const stackedNotes = list.filter((s) => !s.archived && s.stacked);
+    if (!stackedNotes.length) return list;
+
+    const ordered = stackedNotes.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    const count = ordered.length;
+    const repositioned = ordered.map((s, i) => {
+      const w = s.w ?? NOTE_DEFAULT_W;
+      const h = s.h ?? NOTE_DEFAULT_H;
+      const back = Math.min(maxOffset, (count - 1 - i) * step);
+      const left = Math.max(0, Math.min(dw - w - rightInset, dw - w - rightInset - back));
+      const top = Math.max(0, Math.min(dh - h, topInset + back));
+      return { ...s, x: left / dw, y: top / dh, z: i + 1 };
+    });
+
+    const stackedIds = new Set(repositioned.map((s) => s.id));
+    return [...repositioned, ...list.filter((s) => !stackedIds.has(s.id))];
+  }
+
+  /** Stack a single note in the top-right corner, then re-layout the whole stack. */
+  stackNoteCorner(id: string): void {
+    const note = this._stickers.find((s) => s.id === id && !s.archived);
+    if (!note) return;
+    const marked = this._stickers.map((s) =>
+      s.id === id ? { ...s, stacked: true } : s,
+    );
+    this.commitStickers(this.relayoutStack(marked));
+  }
+
+  /** Remove a single note from the stack and move it clear of the corner. */
+  unstackNoteCorner(id: string): void {
+    const note = this._stickers.find((s) => s.id === id && !s.archived);
+    if (!note) return;
+    const desk = document.getElementById("desktop");
+    const dw = desk?.clientWidth ?? window.innerWidth;
+    const dh = desk?.clientHeight ?? Math.max(320, window.innerHeight - 60);
+    // Place the freed note on the left side, well clear of the top-right stack.
+    const h = note.h ?? NOTE_DEFAULT_H;
+    const safeX = 18 / dw;
+    const safeY = Math.max(0, Math.min(1 - h / dh, 0.3));
+    const unmarked = this._stickers.map((s) =>
+      s.id === id ? { ...s, stacked: false, x: safeX, y: safeY } : s,
+    );
+    this.commitStickers(this.relayoutStack(unmarked));
+  }
+
   /** Drop the stack flag once a note is moved by hand or the desk is re-laid out. */
   private clearStacked(list: Sticker[]): Sticker[] {
     return list.map((s) => (s.stacked ? { ...s, stacked: false } : s));
@@ -666,8 +728,6 @@ export class Machine extends EventTarget {
 
   editSticker(id: string | null): void {
     if (this._editingId === id) return;
-    // A pinned note is locked: nothing changes it until it is unpinned.
-    if (id && this._stickers.find((s) => s.id === id)?.pinned) return;
     this._editingId = id;
     // Always emit change: entering edit on the already-topmost note used to
     // return early through bringToFront, so the view never re-rendered and the

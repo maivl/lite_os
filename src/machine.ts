@@ -107,6 +107,11 @@ const newPtyId = () => `pty-${++tabSeq}`;
  *   tab-attached      { id }          a pty tab got its shell
  *   tab-error         { id, message } a pty could not start
  */
+const STACK_STEP = 12;
+const STACK_MAX_OFFSET = 72;
+const STACK_RIGHT_INSET = 18;
+const STACK_TOP_INSET = 18;
+
 export class Machine extends EventTarget {
   private _phase: Phase = "booting";
   private _bootStatus = "Initializing";
@@ -478,6 +483,30 @@ export class Machine extends EventTarget {
     this.changed();
   }
 
+  /** Update a single sticker by id with a partial patch. */
+  private patchSticker(id: string, patch: Partial<Sticker>): void {
+    this.patchSticker(id, patch);
+  }
+
+  /** Read the desktop dimensions once; all layout methods share this. */
+  private deskSize(): { w: number; h: number } {
+    const desk = document.getElementById("desktop");
+    return {
+      w: desk?.clientWidth ?? window.innerWidth,
+      h: desk?.clientHeight ?? Math.max(320, window.innerHeight - 60),
+    };
+  }
+
+  /** Golden-angle ring placement so successive new notes spread out. */
+  private ringSpot(n: number): { x: number; y: number } {
+    const ring = 0.09 + (n % 6) * 0.055;
+    const angle = n * 2.399963;
+    return {
+      x: Math.min(0.82, Math.max(0.18, 0.5 + Math.cos(angle) * ring)),
+      y: Math.min(0.78, Math.max(0.2, 0.46 + Math.sin(angle) * ring)),
+    };
+  }
+
   addNote(color: NoteColor, x: number, y: number): string {
     const note = createNote(color, x, y, nextZ(this._stickers), nextOrder(this._stickers));
     this.commitStickers([...this._stickers, note]);
@@ -498,10 +527,9 @@ export class Machine extends EventTarget {
       x = at.x;
       y = at.y;
     } else {
-      const ring = 0.09 + (n % 6) * 0.055;
-      const angle = n * 2.399963; // golden angle: spreads successive drops
-      x = Math.min(0.82, Math.max(0.18, 0.5 + Math.cos(angle) * ring));
-      y = Math.min(0.78, Math.max(0.2, 0.46 + Math.sin(angle) * ring));
+      const spot = this.ringSpot(n);
+      x = spot.x;
+      y = spot.y;
     }
     const id = this.addNote(color, x, y);
     this.editSticker(id);
@@ -510,7 +538,7 @@ export class Machine extends EventTarget {
 
   moveSticker(id: string, x: number, y: number): void {
     // Dragging a card out of the pile makes it a loose note again.
-    this.commitStickers(this._stickers.map((s) => (s.id === id ? { ...s, x, y, stacked: false } : s)));
+    this.patchSticker(id, { x, y, stacked: false });
   }
 
   updateNote(id: string, patch: Partial<Pick<Sticker, "text" | "color" | "ink">>): void {
@@ -520,15 +548,17 @@ export class Machine extends EventTarget {
   resizeSticker(id: string, w: number, h: number): void {
     const cw = Math.min(NOTE_MAX_W, Math.max(NOTE_MIN_W, w));
     const ch = Math.min(NOTE_MAX_H, Math.max(NOTE_MIN_H, h));
-    this.commitStickers(this._stickers.map((s) => (s.id === id ? { ...s, w: cw, h: ch } : s)));
+    this.patchSticker(id, { w: cw, h: ch });
   }
 
   togglePin(id: string): void {
-    this.commitStickers(this._stickers.map((s) => (s.id === id ? { ...s, pinned: !s.pinned } : s)));
+    const ps = this._stickers.find((x) => x.id === id);
+    if (ps) this.patchSticker(id, { pinned: !ps.pinned });
   }
 
   toggleOnTop(id: string): void {
-    this.commitStickers(this._stickers.map((s) => (s.id === id ? { ...s, onTop: !s.onTop } : s)));
+    const ps = this._stickers.find((x) => x.id === id);
+    if (ps) this.patchSticker(id, { onTop: !ps.onTop });
   }
 
   removeSticker(id: string): void {
@@ -546,13 +576,13 @@ export class Machine extends EventTarget {
    */
   archiveSticker(id: string): void {
     if (this._editingId === id) this._editingId = null;
-    this.commitStickers(this._stickers.map((s) => (s.id === id ? { ...s, archived: true, onTop: false } : s)));
+    this.patchSticker(id, { archived: true, onTop: false });
   }
 
   /** Put an archived note back on the desk, on top so it is easy to find. */
   restoreSticker(id: string): void {
     const z = nextZ(this._stickers);
-    this.commitStickers(this._stickers.map((s) => (s.id === id ? { ...s, archived: false, z } : s)));
+    this.patchSticker(id, { archived: false, z });
   }
 
   /** Raise a note above the rest (it is above windows only if onTop). */
@@ -563,8 +593,7 @@ export class Machine extends EventTarget {
     // leave the card sitting in its old fan slot while drawing over the rest.
     if (s.stacked) return;
     const z = nextZ(this._stickers);
-    this._stickers = [...this._stickers.filter((x) => x.id !== id), { ...s, z }];
-    saveStickers(this._stickers);
+    this.commitStickers([...this._stickers.filter((x) => x.id !== id), { ...s, z }]);
   }
 
   /**
@@ -576,9 +605,7 @@ export class Machine extends EventTarget {
     // Stacked notes stay in the corner; only free notes participate in the grid.
     const deskNotes = this._stickers.filter((s) => !s.archived && !s.stacked);
     if (!deskNotes.length) return;
-    const desk = document.getElementById("desktop");
-    const dw = desk?.clientWidth ?? window.innerWidth;
-    const dh = desk?.clientHeight ?? Math.max(320, window.innerHeight - 60);
+    const { w: dw, h: dh } = this.deskSize();
     const gap = 14;
     const margin = 16;
     const availW = Math.max(1, dw - margin * 2);
@@ -638,14 +665,12 @@ export class Machine extends EventTarget {
   stackNotesCorner(): void {
     const deskNotes = this._stickers.filter((s) => !s.archived);
     if (!deskNotes.length) return;
-    const desk = document.getElementById("desktop");
-    const dw = desk?.clientWidth ?? window.innerWidth;
-    const dh = desk?.clientHeight ?? Math.max(320, window.innerHeight - 60);
+    const { w: dw, h: dh } = this.deskSize();
 
-    const step = 12;
-    const maxOffset = 72;
-    const rightInset = 18;
-    const topInset = 18;
+    const step = STACK_STEP;
+    const maxOffset = STACK_MAX_OFFSET;
+    const rightInset = STACK_RIGHT_INSET;
+    const topInset = STACK_TOP_INSET;
     const count = deskNotes.length;
     const ordered = deskNotes.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
 
@@ -668,13 +693,11 @@ export class Machine extends EventTarget {
    * Non-stacked notes are left untouched. Returns a new list.
    */
   private relayoutStack(list: Sticker[]): Sticker[] {
-    const desk = document.getElementById("desktop");
-    const dw = desk?.clientWidth ?? window.innerWidth;
-    const dh = desk?.clientHeight ?? Math.max(320, window.innerHeight - 60);
-    const step = 12;
-    const maxOffset = 72;
-    const rightInset = 18;
-    const topInset = 18;
+    const { w: dw, h: dh } = this.deskSize();
+    const step = STACK_STEP;
+    const maxOffset = STACK_MAX_OFFSET;
+    const rightInset = STACK_RIGHT_INSET;
+    const topInset = STACK_TOP_INSET;
 
     const stackedNotes = list.filter((s) => !s.archived && s.stacked);
     if (!stackedNotes.length) return list;
@@ -708,12 +731,10 @@ export class Machine extends EventTarget {
   unstackNoteCorner(id: string): void {
     const note = this._stickers.find((s) => s.id === id && !s.archived);
     if (!note) return;
-    const desk = document.getElementById("desktop");
-    const dw = desk?.clientWidth ?? window.innerWidth;
-    const dh = desk?.clientHeight ?? Math.max(320, window.innerHeight - 60);
+    const { w: dw, h: dh } = this.deskSize();
     // Place the freed note on the left side, well clear of the top-right stack.
     const h = note.h ?? NOTE_DEFAULT_H;
-    const safeX = 18 / dw;
+    const safeX = STACK_RIGHT_INSET / dw;
     const safeY = Math.max(0, Math.min(1 - h / dh, 0.3));
     const unmarked = this._stickers.map((s) =>
       s.id === id ? { ...s, stacked: false, x: safeX, y: safeY } : s,
@@ -780,16 +801,16 @@ export class Machine extends EventTarget {
       const msg = (r.stderr || r.stdout || "").trim() || `exit ${r.exitCode}`;
       throw new Error(`${step}: ${msg}`);
     };
-    let r = await this.exec(`mkdir -p '${repo}'`, { timeout: 15000 });
+    let r = await this.exec(`mkdir -p ${shq(repo)}`, { timeout: 15000 });
     if (r.exitCode !== 0) fail("mkdir", r);
-    r = await this.exec(`cd '${repo}' && (git rev-parse --is-inside-work-tree >/dev/null 2>&1 || git init -q)`, { timeout: 20000 });
+    r = await this.exec(`cd ${shq(repo)} && (git rev-parse --is-inside-work-tree >/dev/null 2>&1 || git init -q)`, { timeout: 20000 });
     if (r.exitCode !== 0) fail("git init", r);
-    r = await this.exec(`cd '${repo}' && git config user.name 'liteos' && git config user.email 'notes@liteos.local'`, { timeout: 15000 });
+    r = await this.exec(`cd ${shq(repo)} && git config user.name 'liteos' && git config user.email 'notes@liteos.local'`, { timeout: 15000 });
     if (r.exitCode !== 0) fail("git config", r);
-    r = await this.exec(`cd '${repo}' && git rev-parse --verify '${g.branch}' >/dev/null 2>&1 || git checkout -q -b '${g.branch}'`, { timeout: 15000 });
+    r = await this.exec(`cd ${shq(repo)} && git rev-parse --verify ${shq(g.branch)} >/dev/null 2>&1 || git checkout -q -b ${shq(g.branch)}`, { timeout: 15000 });
     if (r.exitCode !== 0) fail("checkout", r);
     if (g.subdir) {
-      r = await this.exec(`mkdir -p '${repo}/${g.subdir}'`, { timeout: 15000 });
+      r = await this.exec(`mkdir -p ${shq(joinPath(repo, g.subdir))}`, { timeout: 15000 });
       if (r.exitCode !== 0) fail("mkdir subdir", r);
     }
   }
@@ -805,11 +826,11 @@ export class Machine extends EventTarget {
     const body = noteToMarkdown(s);
     // A heredoc keeps arbitrary note text out of shell quoting trouble.
     const marker = "LITEOS_NOTE_EOF";
-    let r = await this.exec(`cat > '${path}' <<'${marker}'\n${body}\n${marker}\n`, { timeout: 15000 });
+    let r = await this.exec(`cat > ${shq(path)} <<'${marker}'\n${body}\n${marker}\n`, { timeout: 15000 });
     if (r.exitCode !== 0) throw new Error(`write ${path}: ${(r.stderr || r.stdout).trim()}`);
     if (this._git.autoCommit) {
       const msg = `note: save ${noteFilename(id)}`;
-      r = await this.exec(`cd '${repo}' && git add -A && git commit -q -m '${msg}' || true`, { timeout: 20000 });
+      r = await this.exec(`cd ${shq(repo)} && git add -A && git commit -q -m ${shq(msg)} || true`, { timeout: 20000 });
       if (r.exitCode !== 0) throw new Error(`commit: ${(r.stderr || r.stdout).trim()}`);
     }
   }
@@ -819,7 +840,7 @@ export class Machine extends EventTarget {
     const repo = this._git.repoPath.trim();
     if (!repo) return;
     const path = this.notePath(id);
-    let r = await this.exec(`rm -f '${path}'`, { timeout: 15000 });
+    let r = await this.exec(`rm -f ${shq(path)}`, { timeout: 15000 });
     if (r.exitCode !== 0) throw new Error(`rm ${path}: ${(r.stderr || r.stdout).trim()}`);
     if (this._git.autoCommit) {
       const msg = `note: remove ${noteFilename(id)}`;
@@ -884,7 +905,7 @@ export class Machine extends EventTarget {
   private async pullIntoDesk(): Promise<number> {
     const dir = this.gitDir();
     const res = await this.exec(
-      `cd '${dir}' && for f in *.md; do [ -e "$f" ] || continue; echo "===FILE:$f==="; cat "$f"; echo; done`,
+      `cd ${shq(dir)} && for f in *.md; do [ -e "$f" ] || continue; echo "===FILE:$f==="; cat "$f"; echo; done`,
       { timeout: 20000 },
     );
     return this.mergePulled(res.stdout);
@@ -938,14 +959,13 @@ export class Machine extends EventTarget {
   /** A new note standing in for a .md file that appeared in the repo. */
   private noteFromFile(id: string, text: string): Sticker {
     const n = this._stickers.length;
-    const ring = 0.09 + (n % 6) * 0.055;
-    const angle = n * 2.399963;
+    const spot = this.ringSpot(n);
     return {
       ...createNote(NOTE_COLORS[n % NOTE_COLORS.length].id, 0.5, 0.5, nextZ(this._stickers), nextOrder(this._stickers)),
       id,
       text,
-      x: Math.min(0.82, Math.max(0.18, 0.5 + Math.cos(angle) * ring)),
-      y: Math.min(0.78, Math.max(0.2, 0.46 + Math.sin(angle) * ring)),
+      x: spot.x,
+      y: spot.y,
       onTop: false,
     };
   }

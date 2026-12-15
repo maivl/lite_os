@@ -95,15 +95,36 @@ export class LiteOSStickers extends MachineElement {
   /** Per-note right-click menu, positioned at the cursor. */
   declare noteMenu: { x: number; y: number; id: string } | null;
 
-  private drag: { id: string; dx: number; dy: number; moved: boolean } | null = null;
+  private drag: {
+    id: string;
+    el: HTMLElement;
+    dx: number;
+    dy: number;
+    moved: boolean;
+    startLeft: number;
+    startTop: number;
+    posLeft: number;
+    posTop: number;
+    width: number;
+    height: number;
+    deskLeft: number;
+    deskTop: number;
+    deskWidth: number;
+    deskHeight: number;
+  } | null = null;
   private resize: {
     id: string;
+    el: HTMLElement;
     startX: number;
     startY: number;
     w: number;
     h: number;
+    posW: number;
+    posH: number;
     left: number;
     top: number;
+    deskWidth: number;
+    deskHeight: number;
   } | null = null;
   private editingStarted: string | null = null;
   /**
@@ -204,22 +225,30 @@ export class LiteOSStickers extends MachineElement {
     // Resize handle: corner grip. A pinned or stacked note is locked.
     if (target.closest("[data-resize]")) {
       if (s.pinned || s.stacked) return;
+      const dr = this.deskRect();
+      if (!dr) return;
       e.preventDefault();
       e.stopPropagation();
       el.setPointerCapture?.(e.pointerId);
       // Anchor the top-left: the note grows down-right, its start x/y never move.
+      const w0 = el.offsetWidth;
+      const h0 = el.offsetHeight;
       this.resize = {
         id: s.id,
+        el,
         startX: e.clientX,
         startY: e.clientY,
-        w: el.offsetWidth,
-        h: el.offsetHeight,
+        w: w0,
+        h: h0,
+        posW: w0,
+        posH: h0,
         left: el.offsetLeft,
         top: el.offsetTop,
+        deskWidth: dr.width,
+        deskHeight: dr.height,
       };
       this.buildSnapTargets(s.id);
-      const dr = this.deskRect();
-      if (dr) this.syncGuideHost(dr);
+      this.syncGuideHost(dr);
       el.setAttribute("data-resizing", "");
       return;
     }
@@ -245,12 +274,32 @@ export class LiteOSStickers extends MachineElement {
       return;
     }
 
+    const desk = this.deskRect();
+    if (!desk) return;
     const rect = el.getBoundingClientRect();
-    this.drag = { id: s.id, dx: e.clientX - rect.left, dy: e.clientY - rect.top, moved: false };
+    const startLeft = rect.left - desk.left;
+    const startTop = rect.top - desk.top;
+    this.drag = {
+      id: s.id,
+      el,
+      dx: e.clientX - rect.left,
+      dy: e.clientY - rect.top,
+      moved: false,
+      startLeft,
+      startTop,
+      posLeft: startLeft,
+      posTop: startTop,
+      width: rect.width,
+      height: rect.height,
+      deskLeft: desk.left,
+      deskTop: desk.top,
+      deskWidth: desk.width,
+      deskHeight: desk.height,
+    };
     this.buildSnapTargets(s.id);
-    const dr = this.deskRect();
-    if (dr) this.syncGuideHost(dr);
+    this.syncGuideHost(desk);
     el.setAttribute("data-dragging", "");
+    el.style.transform = "";
     el.setPointerCapture?.(e.pointerId);
     e.preventDefault();
   };
@@ -347,56 +396,56 @@ export class LiteOSStickers extends MachineElement {
   };
 
   private applyMove(e: PointerEvent) {
-    const rect = this.deskRect();
-    if (!rect) return;
-
     if (this.resize) {
-      const el = this.elOf(this.resize.id);
-      if (!el) return;
+      const r = this.resize;
+      const el = r.el;
       // Growth is bounded both by the size limits and by the desk edge, so a
       // note can never be dragged past the right/bottom of the window.
-      const maxW = Math.min(NOTE_MAX_W, rect.width - this.resize.left);
-      const maxH = Math.min(NOTE_MAX_H, rect.height - this.resize.top);
-      let w = Math.min(maxW, Math.max(NOTE_MIN_W, this.resize.w + (e.clientX - this.resize.startX)));
-      let h = Math.min(maxH, Math.max(NOTE_MIN_H, this.resize.h + (e.clientY - this.resize.startY)));
+      const maxW = Math.min(NOTE_MAX_W, r.deskWidth - r.left);
+      const maxH = Math.min(NOTE_MAX_H, r.deskHeight - r.top);
+      let w = Math.min(maxW, Math.max(NOTE_MIN_W, r.w + (e.clientX - r.startX)));
+      let h = Math.min(maxH, Math.max(NOTE_MIN_H, r.h + (e.clientY - r.startY)));
 
       // Snap the moving right/bottom edges to nearby notes, then fall back to
       // the default size so a note can be squared up by eye.
-      const gx = this.nearestLine(this.snapTargets?.x ?? [], [this.resize.left + w]);
-      const gy = this.nearestLine(this.snapTargets?.y ?? [], [this.resize.top + h]);
+      const gx = this.nearestLine(this.snapTargets?.x ?? [], [r.left + w]);
+      const gy = this.nearestLine(this.snapTargets?.y ?? [], [r.top + h]);
       if (gx) w = Math.min(maxW, Math.max(NOTE_MIN_W, w + gx.d));
       else if (Math.abs(w - NOTE_DEFAULT_W) <= SNAP) w = NOTE_DEFAULT_W;
       if (gy) h = Math.min(maxH, Math.max(NOTE_MIN_H, h + gy.d));
       else if (Math.abs(h - NOTE_DEFAULT_H) <= SNAP) h = NOTE_DEFAULT_H;
 
+      r.posW = w;
+      r.posH = h;
       el.style.width = `${w}px`;
       el.style.height = `${h}px`;
-      this.showGuides(rect, gx?.line ?? null, gy?.line ?? null);
+      this.showGuides({ width: r.deskWidth, height: r.deskHeight }, gx?.line ?? null, gy?.line ?? null);
       return;
     }
     if (!this.drag) return;
-    const el = this.elOf(this.drag.id);
-    if (!el) return;
-    this.drag.moved = true;
+    const d = this.drag;
+    const el = d.el;
+    d.moved = true;
 
-    const w = el.offsetWidth;
-    const h = el.offsetHeight;
-    let left = e.clientX - this.drag.dx - rect.left;
-    let top = e.clientY - this.drag.dy - rect.top;
+    let left = e.clientX - d.dx - d.deskLeft;
+    let top = e.clientY - d.dy - d.deskTop;
 
-    const v = this.nearestLine(this.snapTargets?.x ?? [], [left, left + w / 2, left + w]);
-    const hz = this.nearestLine(this.snapTargets?.y ?? [], [top, top + h / 2, top + h]);
+    const v = this.nearestLine(this.snapTargets?.x ?? [], [left, left + d.width / 2, left + d.width]);
+    const hz = this.nearestLine(this.snapTargets?.y ?? [], [top, top + d.height / 2, top + d.height]);
     if (v) left += v.d;
     if (hz) top += hz.d;
 
     // Keep the whole note inside the desk: the grab point may ask to go past an
     // edge, but the note itself stops flush against it.
-    left = Math.min(Math.max(0, left), Math.max(0, rect.width - w));
-    top = Math.min(Math.max(0, top), Math.max(0, rect.height - h));
+    left = Math.min(Math.max(0, left), Math.max(0, d.deskWidth - d.width));
+    top = Math.min(Math.max(0, top), Math.max(0, d.deskHeight - d.height));
+    d.posLeft = left;
+    d.posTop = top;
 
-    el.style.left = `${left}px`;
-    el.style.top = `${top}px`;
-    this.showGuides(rect, v?.line ?? null, hz?.line ?? null);
+    // Move on the compositor: the card stays where layout put it, and a
+    // transform follows the pointer without re-laying out the desk each frame.
+    el.style.transform = `translate3d(${left - d.startLeft}px, ${top - d.startTop}px, 0)`;
+    this.showGuides({ width: d.deskWidth, height: d.deskHeight }, v?.line ?? null, hz?.line ?? null);
   }
 
   /** Closest target line within SNAP of any value; returns its delta and coordinate. */
@@ -436,7 +485,7 @@ export class LiteOSStickers extends MachineElement {
   }
 
   /** Show or hide the two guides for the current frame (desk-local coordinates). */
-  private showGuides(rect: DOMRect, vx: number | null, hy: number | null) {
+  private showGuides(rect: { width: number; height: number }, vx: number | null, hy: number | null) {
     const { v, h } = this.ensureGuides();
     // A line on the desk border is not a useful hint; only interior lines show.
     const showV = vx !== null && vx > 0.5 && vx < rect.width - 0.5;
@@ -477,7 +526,6 @@ export class LiteOSStickers extends MachineElement {
   private onPointerUp = () => {
     if (this.moveFrame) { cancelAnimationFrame(this.moveFrame); this.moveFrame = 0; }
     this.pendingMove = null;
-    const rect = this.deskRect();
     const drag = this.drag;
     const resize = this.resize;
 
@@ -490,26 +538,21 @@ export class LiteOSStickers extends MachineElement {
     this.hideGuides();
 
     if (drag) {
-      const { id, moved } = drag;
-      const el = this.elOf(id);
-      if (el) {
-        el.removeAttribute("data-dragging");
-        // A press that never moved is a click, not a drop: keep the note where
-        // and how it was (still stacked, still held out).
-        if (moved && rect) {
-          const box = el.getBoundingClientRect();
-          const cx = (box.left - rect.left) / rect.width;
-          const cy = (box.top - rect.top) / rect.height;
-          this.machine.moveSticker(id, Math.min(1, Math.max(0, cx)), Math.min(1, Math.max(0, cy)));
-        }
+      const { id, el, moved, posLeft, posTop, deskWidth, deskHeight } = drag;
+      el.removeAttribute("data-dragging");
+      el.style.transform = "";
+      // A press that never moved is a click, not a drop: keep the note where
+      // and how it was (still stacked, still held out).
+      if (moved && deskWidth && deskHeight) {
+        this.machine.moveSticker(id, Math.min(1, Math.max(0, posLeft / deskWidth)), Math.min(1, Math.max(0, posTop / deskHeight)));
       }
     }
     if (resize) {
-      const el = this.elOf(resize.id);
-      if (el) {
-        el.removeAttribute("data-resizing");
-        this.machine.resizeSticker(resize.id, el.offsetWidth, el.offsetHeight);
-      }
+      const { id, el, posW, posH } = resize;
+      el.removeAttribute("data-resizing");
+      el.style.width = "";
+      el.style.height = "";
+      this.machine.resizeSticker(id, posW, posH);
     }
   };
 
@@ -678,6 +721,7 @@ export class LiteOSStickers extends MachineElement {
       const id = top.dataset.top;
       if (id) {
         const s = this.machine.stickers.find((x) => x.id === id);
+        if (s?.pinned) return;
         // Dropping a note back behind the windows should not leave a caret on
         // it that the user can no longer see or reach.
         if (s?.onTop && this.machine.editingId === id) this.machine.editSticker(null);
@@ -691,7 +735,10 @@ export class LiteOSStickers extends MachineElement {
       if (!id) return;
       const s = this.machine.stickers.find((x) => x.id === id);
       // Pinning locks the note, so leave the editor before it becomes read-only.
-      if (s && !s.pinned && this.machine.editingId === id) this.machine.editSticker(null);
+      if (s && !s.pinned) {
+        if (this.machine.editingId === id) this.machine.editSticker(null);
+        if (this.confirmingDelete === id) { this.confirmingDelete = null; this.requestUpdate(); }
+      }
       this.machine.togglePin(id);
       return;
     }
@@ -699,6 +746,7 @@ export class LiteOSStickers extends MachineElement {
     if (archive) {
       const id = archive.dataset.archive;
       if (!id) return;
+      if (this.machine.stickers.find((x) => x.id === id)?.pinned) return;
       this.machine.archiveSticker(id);
       return;
     }
@@ -706,6 +754,7 @@ export class LiteOSStickers extends MachineElement {
     if (del) {
       const id = del.dataset.delete;
       if (!id) return;
+      if (this.machine.stickers.find((x) => x.id === id)?.pinned) return;
       if (this.confirmingDelete === id) {
         // Second click confirms: drop the note and its file.
         this.confirmingDelete = null;
@@ -884,9 +933,9 @@ export class LiteOSStickers extends MachineElement {
     const { x, y, id } = this.noteMenu;
     const note = this.machine.stickers.find((s) => s.id === id);
     const isStacked = !!note?.stacked;
-    const item = (mid: string, icon: unknown, label: string) => html`
+    const item = (mid: string, icon: unknown, label: string, danger = false) => html`
       <button type="button" role="menuitem" data-note-menu-item=${mid}
-        class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12px] text-ink hover:bg-raised">
+        class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12px] hover:bg-raised ${danger ? "text-[var(--k-negative)]" : "text-ink"}">
         ${icon}<span>${label}</span>
       </button>
     `;
@@ -901,9 +950,15 @@ export class LiteOSStickers extends MachineElement {
         <div class="my-1 h-px bg-line" role="separator"></div>
         <div role="group" aria-label="Arrange">
           <div class="px-3 pb-0.5 pt-1.5 text-[10px] font-medium uppercase tracking-wide text-subtle">Arrange</div>
+          ${isStacked ? nothing : item("note-top", topGlyph(!!note?.onTop), note?.onTop ? "Cancel top" : "Bring to top")}
           ${isStacked
             ? item("note-unstack", stackGlyph(), "Stack out of corner")
             : item("note-stack", stackGlyph(), "Stack in corner")}
+        </div>
+        <div class="my-1 h-px bg-line" role="separator"></div>
+        <div role="group" aria-label="Note actions">
+          ${item("note-archive", archiveGlyph(), "Archive")}
+          ${item("note-delete", trashGlyph(), "Delete", true)}
         </div>
       </div>
     `;
@@ -921,20 +976,25 @@ export class LiteOSStickers extends MachineElement {
     if (!m || !id) return;
     switch (mid) {
       case "note-edit": m.editSticker(id); break;
+      case "note-top": m.toggleOnTop(id); break;
       case "note-stack": m.stackNoteCorner(id); break;
       case "note-unstack": m.unstackNoteCorner(id); break;
+      case "note-archive": m.archiveSticker(id); break;
+      case "note-delete": m.removeSticker(id); break;
     }
   };
 
   /** Toolbar buttons: top (hidden when stacked), pin, archive, delete. */
   private renderNoteToolbar(s: Sticker, editing: boolean) {
+    const locked = !!s.pinned;
+    const disabled = "disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-black/40";
     return html`
       <div class="ml-auto flex shrink-0 items-center gap-0.5 transition-opacity duration-120 ${editing ? "opacity-100" : "opacity-0 group-hover:opacity-100"}">
         ${s.stacked ? nothing : html`
-          <button type="button" data-top=${s.id}
+          <button type="button" data-top=${s.id} ?disabled=${locked}
             aria-label=${s.onTop ? "Lower note behind windows" : "Bring note above windows"}
-            title=${s.onTop ? "Cancel top" : "Bring to top"}
-            class="flex h-4 w-4 items-center justify-center rounded-chip ${s.onTop ? "text-black/70" : "text-black/40"} hover:bg-black/10 hover:text-black/80">
+            title=${locked ? "Pinned" : s.onTop ? "Cancel top" : "Bring to top"}
+            class="flex h-4 w-4 items-center justify-center rounded-chip ${s.onTop ? "text-black/70" : "text-black/40"} hover:bg-black/10 hover:text-black/80 ${disabled}">
             ${topGlyph(!!s.onTop)}
           </button>
         `}
@@ -943,9 +1003,9 @@ export class LiteOSStickers extends MachineElement {
           class="flex h-4 w-4 items-center justify-center rounded-chip ${s.pinned ? "text-black/70" : "text-black/40"} hover:bg-black/10 hover:text-black/80">
           ${pinGlyph(s.pinned ? "solid" : "line")}
         </button>
-        <button type="button" data-archive=${s.id}
-          aria-label="Archive note" title="Archive — take off the desk"
-          class="flex h-4 w-4 items-center justify-center rounded-chip text-black/40 hover:bg-black/10 hover:text-black/80">
+        <button type="button" data-archive=${s.id} ?disabled=${locked}
+          aria-label="Archive note" title=${locked ? "Pinned" : "Archive — take off the desk"}
+          class="flex h-4 w-4 items-center justify-center rounded-chip text-black/40 hover:bg-black/10 hover:text-black/80 ${disabled}">
           ${archiveGlyph()}
         </button>
         ${this.confirmingDelete === s.id ? html`
@@ -954,9 +1014,9 @@ export class LiteOSStickers extends MachineElement {
             ${trashGlyph()}
           </button>
         ` : html`
-          <button type="button" data-delete=${s.id}
-            aria-label="Delete note" title="Delete"
-            class="flex h-4 w-4 items-center justify-center rounded-chip text-black/40 hover:bg-black/10 hover:text-black/80">
+          <button type="button" data-delete=${s.id} ?disabled=${locked}
+            aria-label="Delete note" title=${locked ? "Pinned" : "Delete"}
+            class="flex h-4 w-4 items-center justify-center rounded-chip text-black/40 hover:bg-black/10 hover:text-black/80 ${disabled}">
             ${trashGlyph()}
           </button>
         `}

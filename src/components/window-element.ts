@@ -17,7 +17,22 @@ export class WindowElement extends MachineElement {
   protected pos = { x: 0, y: 0 };
   protected moved = false;
   protected isMobile = false;
-  private drag = { active: false, dx: 0, dy: 0 };
+  private drag = {
+    active: false,
+    dx: 0,
+    dy: 0,
+    baseX: 0,
+    baseY: 0,
+    deskLeft: 0,
+    deskTop: 0,
+    deskW: 0,
+    deskH: 0,
+    winW: 0,
+    winH: 0,
+  };
+  private dragEl: HTMLElement | null = null;
+  private dragFrame = 0;
+  private pendingDrag: PointerEvent | null = null;
 
   /** A window only drags when it is not maximized/fullscreen; default: yes. */
   protected get canDrag(): boolean {
@@ -40,6 +55,9 @@ export class WindowElement extends MachineElement {
 
   disconnectedCallback() {
     super.disconnectedCallback();
+    if (this.dragFrame) { cancelAnimationFrame(this.dragFrame); this.dragFrame = 0; }
+    this.pendingDrag = null;
+    this.drag.active = false;
     this.removeEventListener("pointerdown", this.onWindowPointerDown);
     window.removeEventListener("pointermove", this.onWindowPointerMove);
     window.removeEventListener("pointerup", this.onWindowPointerUp);
@@ -48,6 +66,9 @@ export class WindowElement extends MachineElement {
 
   /** Run after every render: keep the window inside the desk. */
   protected syncGeometry(): void {
+    // While dragging, left/top stay at the drag origin and the movement lives
+    // in transform; touching geometry here would double-apply the offset.
+    if (this.drag.active) return;
     const win = this.querySelector<HTMLElement>("[data-window]");
     const desk = this.parentElement;
     if (!win || !desk) return;
@@ -86,35 +107,88 @@ export class WindowElement extends MachineElement {
     if (!target.closest("[data-drag-handle]")) return;
     if (target.closest("lion-button, button, input, select, textarea, a")) return;
     if (!this.canDrag) return;
+    const win = this.querySelector<HTMLElement>("[data-window]");
+    const desk = this.parentElement;
+    if (!win || !desk) return;
+    const wr = win.getBoundingClientRect();
+    const d = desk.getBoundingClientRect();
+    if (!wr.width || !wr.height) return;
     this.moved = true;
-    const desk = this.parentElement?.getBoundingClientRect();
+    // The entrance animation fills forwards and would override a transform.
+    win.getAnimations().forEach((a) => a.cancel());
+    this.dragEl = win;
+    this.pos = { x: wr.left - d.left, y: wr.top - d.top };
     this.drag = {
       active: true,
-      dx: e.clientX - (desk?.left ?? 0) - this.pos.x,
-      dy: e.clientY - (desk?.top ?? 0) - this.pos.y,
+      dx: e.clientX - wr.left,
+      dy: e.clientY - wr.top,
+      baseX: this.pos.x,
+      baseY: this.pos.y,
+      deskLeft: d.left,
+      deskTop: d.top,
+      deskW: d.width,
+      deskH: d.height,
+      winW: wr.width,
+      winH: wr.height,
     };
+    win.style.transform = "";
+    win.setAttribute("data-dragging", "");
+    win.setPointerCapture?.(e.pointerId);
     e.preventDefault();
   };
+
+  private applyDrag(e: PointerEvent) {
+    const d = this.drag;
+    const win = this.dragEl;
+    if (!d.active || !win) return;
+    const maxX = Math.max(0, d.deskW - d.winW);
+    const maxY = Math.max(0, d.deskH - d.winH);
+    const x = Math.min(Math.max(0, e.clientX - d.deskLeft - d.dx), maxX);
+    const y = Math.min(Math.max(0, e.clientY - d.deskTop - d.dy), maxY);
+    this.pos = { x, y };
+    win.style.transform = `translate3d(${x - d.baseX}px, ${y - d.baseY}px, 0)`;
+  }
+
+  private finishDrag() {
+    if (!this.drag.active) return;
+    if (this.pendingDrag) {
+      const ev = this.pendingDrag;
+      this.pendingDrag = null;
+      this.applyDrag(ev);
+    }
+    if (this.dragFrame) { cancelAnimationFrame(this.dragFrame); this.dragFrame = 0; }
+    const win = this.dragEl;
+    this.drag.active = false;
+    this.dragEl = null;
+    if (!win) return;
+    win.style.left = `${this.pos.x}px`;
+    win.style.top = `${this.pos.y}px`;
+    win.style.transform = "";
+    win.removeAttribute("data-dragging");
+  }
 
   private onWindowPointerMove = (e: PointerEvent) => {
     if (!this.drag.active) return;
     if ((e.buttons & 1) === 0) {
-      this.drag.active = false;
+      this.finishDrag();
       return;
     }
-    const desk = this.parentElement?.getBoundingClientRect();
-    this.pos = {
-      x: e.clientX - (desk?.left ?? 0) - this.drag.dx,
-      y: e.clientY - (desk?.top ?? 0) - this.drag.dy,
-    };
-    this.syncGeometry();
+    this.pendingDrag = e;
+    if (this.dragFrame) return;
+    this.dragFrame = requestAnimationFrame(() => {
+      this.dragFrame = 0;
+      const ev = this.pendingDrag;
+      this.pendingDrag = null;
+      if (ev) this.applyDrag(ev);
+    });
   };
 
   private onWindowPointerUp = () => {
-    this.drag.active = false;
+    this.finishDrag();
   };
 
   private onWindowResize = () => {
+    this.finishDrag();
     this.isMobile = window.innerWidth <= MOBILE_MAX;
     this.syncGeometry();
     this.onDeskResized?.();

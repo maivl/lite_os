@@ -81,6 +81,7 @@ export class WindowElement extends MachineElement {
   }
 
   private onWindowPointerDown = (e: PointerEvent) => {
+    if (e.button !== 0) return;
     const target = e.target as HTMLElement;
     if (!target.closest("[data-drag-handle]")) return;
     if (target.closest("lion-button, button, input, select, textarea, a")) return;
@@ -97,6 +98,10 @@ export class WindowElement extends MachineElement {
 
   private onWindowPointerMove = (e: PointerEvent) => {
     if (!this.drag.active) return;
+    if ((e.buttons & 1) === 0) {
+      this.drag.active = false;
+      return;
+    }
     const desk = this.parentElement?.getBoundingClientRect();
     this.pos = {
       x: e.clientX - (desk?.left ?? 0) - this.drag.dx,

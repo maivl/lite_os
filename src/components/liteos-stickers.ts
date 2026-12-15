@@ -81,6 +81,19 @@ export class LiteOSStickers extends MachineElement {
   };
 
   declare machine: Machine;
+  /** Note id whose delete is awaiting a second click to confirm. */
+  declare confirmingDelete: string | null;
+  /**
+   * Stacked cards slide out to the left while hovered, and stay out after a
+   * click. Hover and click are tracked separately so moving the cursor away
+   * from a clicked card does not snap it back; only a desk press does.
+   */
+  declare hoverPeek: string | null;
+  declare heldPeek: string | null;
+  /** Desktop right-click menu, positioned at the cursor. */
+  declare deskMenu: { x: number; y: number } | null;
+  /** Per-note right-click menu, positioned at the cursor. */
+  declare noteMenu: { x: number; y: number; id: string } | null;
 
   private drag: { id: string; dx: number; dy: number; moved: boolean } | null = null;
   private resize: {
@@ -93,8 +106,6 @@ export class LiteOSStickers extends MachineElement {
     top: number;
   } | null = null;
   private editingStarted: string | null = null;
-  /** Note id whose delete is awaiting a second click to confirm. */
-  confirmingDelete: string | null = null;
   /**
    * Snap targets for the current drag, measured once on pointerdown. Re-measuring
    * every pointermove meant a getBoundingClientRect (+ getComputedStyle) for every
@@ -109,19 +120,19 @@ export class LiteOSStickers extends MachineElement {
   private guideHost: HTMLDivElement | null = null;
   private guideV: HTMLDivElement[] = [];
   private guideH: HTMLDivElement[] = [];
-  /**
-   * Stacked cards slide out to the left while hovered, and stay out after a
-   * click. Hover and click are tracked separately so moving the cursor away
-   * from a clicked card does not snap it back; only a desk press does.
-   */
-  hoverPeek: string | null = null;
-  heldPeek: string | null = null;
-  /** Per-note right-click menu, positioned at the cursor. */
-  noteMenu: { x: number; y: number; id: string } | null = null;
-  /** Desktop right-click menu, positioned at the cursor. */
-  deskMenu: { x: number; y: number } | null = null;
   /** Frontmost stacked card, refreshed each render; it never slides out. */
   private stackTop: string | null = null;
+
+  constructor() {
+    super();
+    // Lit state lives in accessors on the prototype; assigning class fields
+    // would shadow them and Lit refuses to update. Initialise in the ctor.
+    this.confirmingDelete = null;
+    this.hoverPeek = null;
+    this.heldPeek = null;
+    this.noteMenu = null;
+    this.deskMenu = null;
+  }
 
   connectedCallback() {
     super.connectedCallback();
@@ -174,6 +185,7 @@ export class LiteOSStickers extends MachineElement {
 
   // ── pointer: drag + resize + snap ──────────────────────────
   private onPointerDown = (e: PointerEvent) => {
+    if (e.button !== 0) return;
     const target = e.target as HTMLElement;
 
     // Keep focus on the note body when a control is pressed, so the editor
@@ -318,6 +330,12 @@ export class LiteOSStickers extends MachineElement {
     // is following the pointer already.
     if (!this.drag && !this.resize) this.updateHover(e);
     if (!this.drag && !this.resize) return;
+    // A lost pointerup (released outside the page, focus stolen, touch cancelled)
+    // must not leave the card glued to the cursor.
+    if ((e.buttons & 1) === 0) {
+      this.onPointerUp();
+      return;
+    }
     this.pendingMove = e;
     if (this.moveFrame) return;
     this.moveFrame = requestAnimationFrame(() => {
@@ -460,9 +478,19 @@ export class LiteOSStickers extends MachineElement {
     if (this.moveFrame) { cancelAnimationFrame(this.moveFrame); this.moveFrame = 0; }
     this.pendingMove = null;
     const rect = this.deskRect();
+    const drag = this.drag;
+    const resize = this.resize;
 
-    if (this.drag) {
-      const { id, moved } = this.drag;
+    // Clear gesture state before touching the model: a resize/move can trigger
+    // a synchronous re-render, and leaving `drag` set would let one more
+    // pointermove (or pointerup) re-enter with stale state.
+    this.drag = null;
+    this.resize = null;
+    this.snapTargets = null;
+    this.hideGuides();
+
+    if (drag) {
+      const { id, moved } = drag;
       const el = this.elOf(id);
       if (el) {
         el.removeAttribute("data-dragging");
@@ -476,18 +504,13 @@ export class LiteOSStickers extends MachineElement {
         }
       }
     }
-    if (this.resize) {
-      const el = this.elOf(this.resize.id);
+    if (resize) {
+      const el = this.elOf(resize.id);
       if (el) {
         el.removeAttribute("data-resizing");
-        this.machine.resizeSticker(this.resize.id, el.offsetWidth, el.offsetHeight);
+        this.machine.resizeSticker(resize.id, el.offsetWidth, el.offsetHeight);
       }
     }
-
-    this.drag = null;
-    this.resize = null;
-    this.snapTargets = null;
-    this.hideGuides();
   };
 
   // ── interaction ────────────────────────────────────────────
@@ -806,11 +829,11 @@ export class LiteOSStickers extends MachineElement {
     )?.id ?? null;
 
     return html`
-      <div class="pointer-events-none absolute inset-x-0 top-0 z-0 overflow-hidden"
+      <div class="pointer-events-none absolute inset-x-0 top-0 z-0 overflow-clip"
         style="height:calc(100% - var(--k-dock-h))" aria-hidden="false">
         ${behind.map((s) => this.renderNote(s))}
       </div>
-      <div class="pointer-events-none absolute inset-0 z-[70] overflow-hidden"
+      <div class="pointer-events-none absolute inset-0 z-[70] overflow-clip"
         style="height:calc(100% - var(--k-dock-h))" aria-hidden="false">
         ${front.map((s) => this.renderNote(s))}
       </div>

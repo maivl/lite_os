@@ -498,7 +498,7 @@ export class Machine extends EventTarget {
 
   /** Update a single sticker by id with a partial patch. */
   private patchSticker(id: string, patch: Partial<Sticker>): void {
-    this.patchSticker(id, patch);
+    this.commitStickers(this._stickers.map((s) => (s.id === id ? { ...s, ...patch } : s)));
   }
 
   /** Read the desktop dimensions once; all layout methods share this. */

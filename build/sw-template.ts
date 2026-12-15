@@ -31,13 +31,9 @@ const CACHE = "liteos-" + VERSION;
 const SHELL = "/index.html";
 const RANGED = /[.]erofs$/i;
 
-// Set once the install has stored the distro image. Until then Range requests
-// are not intercepted at all: handing them back to fetch() from inside the
-// worker was what hung the kernel on CDN deployments. With no interception the
-// browser fetches them exactly as it would without a worker.
-let imageReady = false;
-let settle;
-const installed = new Promise((resolve) => { settle = resolve; });
+// No in-memory readiness flag: the browser can stop and restart this worker at
+// any time, and anything held only in JS would reset. Whether the image is
+// available is always read from the cache itself.
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
@@ -51,8 +47,6 @@ self.addEventListener("install", (event) => {
         if (res.ok) await cache.put(url, res);
       } catch (e) {}
     }));
-    imageReady = Boolean(await cache.match("/alpine.erofs"));
-    settle();
     // Take over now: the new build is complete and navigations are
     // network-first, so a reload gets its own HTML right away.
     await self.skipWaiting();
@@ -65,8 +59,6 @@ self.addEventListener("activate", (event) => {
     // Keep one older generation for tabs still on the previous build.
     const keep = others.length ? others[0] : null;
     await Promise.all(others.filter((k) => k !== keep).map((k) => caches.delete(k)));
-    const cache = await caches.open(CACHE);
-    imageReady = Boolean(await cache.match("/alpine.erofs"));
     await self.clients.claim();
   })());
 });
@@ -143,6 +135,27 @@ async function storedImage(cache, path) {
   return { bytes: new Uint8Array(await res.arrayBuffer()), headers: res.headers };
 }
 
+/**
+ * Fetch the whole image once and keep it. Range requests must never be handed
+ * to the network: Vercel may answer them with a compressed/whole response,
+ * whose decoded body is longer than the range the kernel asked for. One
+ * in-flight fetch is shared so a burst of ranges stores a single copy.
+ */
+let imagePending = null;
+function ensureImage(cache, path) {
+  if (imagePending) return imagePending;
+  imagePending = (async () => {
+    try {
+      const res = await fetch(path, { cache: "reload" });
+      if (res.ok) await cache.put(path, res);
+    } catch (e) {
+    } finally {
+      imagePending = null;
+    }
+  })();
+  return imagePending;
+}
+
 async function shell(cache) {
   return (await matchAny(cache, SHELL)) || (await matchAny(cache, "/"));
 }
@@ -168,9 +181,14 @@ async function navigation(cache, request) {
 
 async function rangedResponse(cache, request, path) {
   const range = request.headers.get("range");
-  // Serve from the installed image, sliced to the requested bytes.
-  const img = await storedImage(cache, path);
-  if (!img) return fetch(request);
+  let img = await storedImage(cache, path);
+  if (!img) {
+    await ensureImage(cache, path);
+    img = await storedImage(cache, path);
+  }
+  if (!img) return Response.error();
+  // Always slice locally: never let a Range hit the network, where a
+  // compressed/whole answer can overflow the requested span.
   return range ? partial(img, range) : whole(img);
 }
 
@@ -206,9 +224,9 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname === "/sw.js") return;
-  // Before the image is stored, leave Range reads to the browser: touch them
-  // from here and they can hang waiting on a forwarded request.
-  if (!imageReady && RANGED.test(url.pathname)) return;
+  // Range reads are always sliced from the cached image, even right after the
+  // worker restarts: a Range sent to the network is what comes back longer
+  // than asked.
   event.respondWith(serve(request));
 });
 
@@ -217,10 +235,9 @@ self.addEventListener("fetch", (event) => {
 // racing install over the network.
 self.addEventListener("message", (event) => {
   if (!event.data || event.data.type !== "liteos-ready") return;
-  // Answer only after this install has stored its files, so a yes really means
-  // the image can be served locally right now.
-  const reply = () => event.source?.postMessage({ type: "liteos-ready", ok: imageReady });
-  if (imageReady) reply();
-  else installed.then(reply);
+  caches.open(CACHE).then(async (cache) => {
+    const ok = Boolean(await cache.match("/alpine.erofs"));
+    event.source?.postMessage({ type: "liteos-ready", ok });
+  });
 });
 `;

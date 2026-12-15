@@ -40,7 +40,7 @@ export class BrowserTerminal {
     this.handlers = handlers;
     // Create wterm WITHOUT onData — see init() for why.
     this.term = new WTerm(container, {
-      renderer: "webgl",
+      renderer: "dom",
       autoResize: true,
       scrollbackLines: 10000,
       cursorBlink: true,

@@ -60,8 +60,23 @@ function offlineWorker(): Plugin {
   };
 }
 
+function fullReloadForCustomElements(): Plugin {
+  return {
+    name: "liteos-full-reload",
+    apply: "serve",
+    configureServer(server) {
+      // 自定义元素只在模块首次加载时注册，HMR 重新执行 App.tsx 不会替换已注册的类，
+      // 改动组件/纯模块后旧代码会一直留在页面里，所以源码变更直接整页刷新。
+      server.watcher.on("change", (file) => {
+        if (!/[\\/]src[\\/]/.test(file) || /\.(css|json)$/.test(file)) return;
+        server.ws.send({ type: "full-reload" });
+      });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [solid(), offlineWorker()],
+  plugins: [solid(), offlineWorker(), fullReloadForCustomElements()],
   // Lion re-declares lit-html and @lit/reactive-element at older versions; both
   // trees must resolve to one copy or Lit's dev build warns and instanceof
   // checks across the two runtimes misbehave.

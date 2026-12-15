@@ -21,8 +21,10 @@ import {
   loadStickers,
   nextOrder,
   nextZ,
+  reorderStickers,
   saveStickers,
   type NoteColor,
+  type NoteOrderOp,
   type Sticker,
 } from "./stickers";
 import {
@@ -590,6 +592,14 @@ export class Machine extends EventTarget {
     this.patchSticker(id, { archived: false, z });
   }
 
+  /** Change a note's stacking order within its current layer or within the stack. */
+  reorderSticker(id: string, op: NoteOrderOp): void {
+    const next = reorderStickers(this._stickers, id, op);
+    if (next === this._stickers) return;
+    const target = this._stickers.find((s) => s.id === id);
+    this.commitStickers(target?.stacked ? this.relayoutStack(next) : next);
+  }
+
   /** Raise a note above the rest (it is above windows only if onTop). */
   bringToFront(id: string): void {
     const s = this._stickers.find((x) => x.id === id);
@@ -668,7 +678,6 @@ export class Machine extends EventTarget {
 
   editSticker(id: string | null): void {
     if (this._editingId === id) return;
-    if (id && this._stickers.find((s) => s.id === id)?.pinned) return;
     this._editingId = id;
     // Always emit change: entering edit on the already-topmost note used to
     // return early through bringToFront, so the view never re-rendered and the

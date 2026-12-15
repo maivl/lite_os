@@ -31,14 +31,25 @@ export const gitGlyph = () =>
     <path d="M6 8.4v7.2M6 12h6a6 6 0 006-6" />
   </svg>`;
 
-export const topGlyph = (active: boolean) =>
+export const topGlyph = (active: boolean, size = "h-3 w-3") =>
   active
-    ? svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="h-3 w-3" aria-hidden="true">
+    ? svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class=${size} aria-hidden="true">
         <path d="M12 19V6" /><path d="M6 11l6-6 6 6" /><path d="M5 4h14" stroke-width="2.2" />
       </svg>`
-    : svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="h-3 w-3" aria-hidden="true">
+    : svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class=${size} aria-hidden="true">
         <path d="M12 19V6" /><path d="M6 11l6-6 6 6" />
       </svg>`;
+
+/** Stacking order controls: bring to front / forward / backward / to back. */
+export const orderGlyph = (kind: "front" | "forward" | "backward" | "back") => {
+  const inner = {
+    front: svg`<path d="M12 19V6" /><path d="M7 11l5-5 5 5" /><path d="M5 4h14" stroke-width="2.2" />`,
+    forward: svg`<path d="M12 19V6" /><path d="M7 11l5-5 5 5" />`,
+    backward: svg`<path d="M12 5v13" /><path d="M7 13l5 5 5-5" />`,
+    back: svg`<path d="M12 5v13" /><path d="M7 13l5 5 5-5" /><path d="M5 20h14" stroke-width="2.2" />`,
+  }[kind];
+  return svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" aria-hidden="true">${inner}</svg>`;
+};
 
 /** Delete: a trash can, sized to match the other note controls. */
 export const trashGlyph = () =>

@@ -13,8 +13,9 @@ import {
 // ── constants ──────────────────────────────────────────────
 export const STACK_STEP = 12;
 export const STACK_MAX_OFFSET = 72;
-export const STACK_RIGHT_INSET = 18;
-export const STACK_TOP_INSET = 18;
+export const STACK_RIGHT_INSET = 16;
+export const STACK_TOP_INSET = 16;
+const UNSTACK_LEFT_INSET = 18;
 const GRID_GAP = 14;
 const GRID_MARGIN = 16;
 
@@ -126,7 +127,7 @@ export function relayoutStacked(stickers: Sticker[], dw: number, dh: number): St
 /** Position for a note unstacked to the left side, clear of the corner. */
 export function unstackPosition(dw: number, dh: number, h: number): { x: number; y: number } {
   return {
-    x: STACK_RIGHT_INSET / dw,
+    x: UNSTACK_LEFT_INSET / dw,
     y: Math.max(0, Math.min(1 - h / dh, 0.3)),
   };
 }

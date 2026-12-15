@@ -15,7 +15,7 @@ import {
   type NoteInk,
   type Sticker,
 } from "../stickers";
-import { pinGlyph, topGlyph, trashGlyph, archiveGlyph, stickerGlyph, gridGlyph, stackGlyph, gitGlyph, docGlyph } from "./sticker-icons";
+import { pinGlyph, topGlyph, orderGlyph, trashGlyph, archiveGlyph, stickerGlyph, gridGlyph, stackGlyph, gitGlyph, docGlyph } from "./sticker-icons";
 import { noteFilename } from "../git-settings";
 import { applyMarkdown } from "./markdown-view";
 
@@ -887,15 +887,22 @@ export class LiteOSStickers extends MachineElement {
     const { x, y, id } = this.noteMenu;
     const note = this.machine.stickers.find((s) => s.id === id);
     const isStacked = !!note?.stacked;
-    const item = (mid: string, icon: unknown, label: string, danger = false) => html`
-      <button type="button" role="menuitem" data-note-menu-item=${mid}
-        class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12px] hover:bg-raised ${danger ? "text-[var(--k-negative)]" : "text-ink"}">
+    const item = (mid: string, icon: unknown, label: string, opts?: { danger?: boolean; disabled?: boolean }) => html`
+      <button type="button" role="menuitem" data-note-menu-item=${mid} ?disabled=${!!opts?.disabled}
+        class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12px] ${opts?.disabled ? "cursor-default text-subtle" : `hover:bg-raised ${opts?.danger ? "text-[var(--k-negative)]" : "text-ink"}`}">
         ${icon}<span>${label}</span>
+      </button>
+    `;
+    const gridItem = (mid: string, icon: unknown, label: string, opts?: { active?: boolean }) => html`
+      <button type="button" role="menuitem" data-note-menu-item=${mid}
+        aria-label=${label} title=${label}
+        class="flex flex-col items-center justify-center gap-1 rounded-control px-1 py-1.5 text-center text-[10px] leading-tight transition-colors duration-120 ${opts?.active ? "bg-accent-soft text-ink" : "text-muted hover:bg-raised hover:text-ink"}">
+        ${icon}<span class="whitespace-nowrap">${label}</span>
       </button>
     `;
     return html`
       <div role="menu" aria-label="Note" data-note-menu
-        class="pointer-events-auto fixed z-[320] min-w-[198px] overflow-hidden rounded-panel border border-line bg-surface py-1 shadow-popup"
+        class="pointer-events-auto fixed z-[320] min-w-[216px] overflow-hidden rounded-panel border border-line bg-surface py-1 shadow-popup"
         style=${`left:${x}px; top:${y}px`}>
         <div role="group" aria-label="Note">
           <div class="px-3 pb-0.5 pt-1.5 text-[10px] font-medium uppercase tracking-wide text-subtle">Note</div>
@@ -904,6 +911,12 @@ export class LiteOSStickers extends MachineElement {
         <div class="my-1 h-px bg-line" role="separator"></div>
         <div role="group" aria-label="Arrange">
           <div class="px-3 pb-0.5 pt-1.5 text-[10px] font-medium uppercase tracking-wide text-subtle">Arrange</div>
+          <div class="grid grid-cols-2 gap-1 px-2 py-1">
+            ${gridItem("note-order-front", orderGlyph("front"), "Bring to front")}
+            ${gridItem("note-order-forward", orderGlyph("forward"), "Bring forward")}
+            ${gridItem("note-order-backward", orderGlyph("backward"), "Send backward")}
+            ${gridItem("note-order-back", orderGlyph("back"), "Send to back")}
+          </div>
           ${isStacked ? nothing : item("note-top", topGlyph(!!note?.onTop), note?.onTop ? "Cancel top" : "Bring to top")}
           ${isStacked
             ? item("note-unstack", stackGlyph(), "Stack out of corner")
@@ -912,7 +925,7 @@ export class LiteOSStickers extends MachineElement {
         <div class="my-1 h-px bg-line" role="separator"></div>
         <div role="group" aria-label="Note actions">
           ${item("note-archive", archiveGlyph(), "Archive")}
-          ${item("note-delete", trashGlyph(), "Delete", true)}
+          ${item("note-delete", trashGlyph(), "Delete", { danger: true })}
         </div>
       </div>
     `;
@@ -931,6 +944,10 @@ export class LiteOSStickers extends MachineElement {
     switch (mid) {
       case "note-edit": m.editSticker(id); break;
       case "note-top": m.toggleOnTop(id); break;
+      case "note-order-front": m.reorderSticker(id, "front"); break;
+      case "note-order-forward": m.reorderSticker(id, "forward"); break;
+      case "note-order-backward": m.reorderSticker(id, "backward"); break;
+      case "note-order-back": m.reorderSticker(id, "back"); break;
       case "note-stack": m.stackNoteCorner(id); break;
       case "note-unstack": m.unstackNoteCorner(id); break;
       case "note-archive": m.archiveSticker(id); break;

@@ -132,7 +132,7 @@ export class LiteOSTerminal extends WindowElement {
     }
     console.log("[wterm] mount start", tab.id, "host size:", host.offsetWidth, host.offsetHeight);
     const term = new WTerm(host, {
-      renderer: "webgl",
+      renderer: "dom",
       autoResize: true,
       scrollbackLines: 10000,
       cursorBlink: true,
@@ -228,7 +228,7 @@ export class LiteOSTerminal extends WindowElement {
     if (!m) return nothing;
     const maximized = m.winState === "maximized" || this.isMobile;
     const frame = maximized
-      ? "inset-0 h-full w-full rounded-none shadow-none"
+      ? "inset-0 h-full w-full rounded-none border-0 shadow-none"
       : "h-[min(520px,calc(100%-48px))] w-[min(820px,calc(100%-48px))] rounded-win shadow-window-focus";
 
     return html`

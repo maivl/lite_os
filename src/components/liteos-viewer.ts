@@ -51,7 +51,7 @@ export class LiteOSViewer extends WindowElement {
 
     return html`
       <div data-window role="dialog" aria-label=${`Viewer, ${v.name}`}
-        class="pointer-events-auto absolute z-[78] flex flex-col overflow-hidden rounded-win border border-line bg-surface shadow-window-focus animate-window-in ${this.isMobile ? "inset-x-2 top-8 bottom-[calc(var(--k-dock-h)+8px)]" : "h-[min(560px,calc(100%-48px))] w-[min(600px,calc(100%-48px))]"}">
+        class="pointer-events-auto absolute z-[78] flex flex-col overflow-hidden bg-surface animate-window-in ${this.isMobile ? "inset-x-2 top-8 bottom-[calc(var(--k-dock-h)+8px)] rounded-none border-0 shadow-none" : "h-[min(560px,calc(100%-48px))] w-[min(600px,calc(100%-48px))] rounded-win border border-line shadow-window-focus"}">
 
         <div data-drag-handle class="flex h-9 shrink-0 select-none items-center gap-2 border-b border-line pl-2.5 pr-1.5"
           style=${`cursor:${this.isMobile ? "default" : "move"}`}>

@@ -164,6 +164,65 @@ export function nextOrder(list: { order?: number }[]): number {
   return list.reduce((m, s) => Math.max(m, s.order ?? 0), 0) + 1;
 }
 
+export type NoteOrderOp = "front" | "forward" | "backward" | "back";
+
+function moveInList<T extends { id: string }>(list: T[], idx: number, id: string, op: NoteOrderOp): T[] | null {
+  if (op === "front") {
+    return [...list.filter((s) => s.id !== id), list[idx]];
+  }
+  if (op === "back") {
+    return [list[idx], ...list.filter((s) => s.id !== id)];
+  }
+  if (op === "forward") {
+    if (idx >= list.length - 1) return null;
+    const next = [...list];
+    [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
+    return next;
+  }
+  if (idx <= 0) return null;
+  const next = [...list];
+  [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+  return next;
+}
+
+/** Reorder a note's stacking within its current layer, or within the corner stack. */
+export function reorderStickers(list: Sticker[], id: string, op: NoteOrderOp): Sticker[] {
+  const target = list.find((s) => s.id === id && !s.archived);
+  if (!target) return list;
+
+  if (target.stacked) {
+    const stack = list
+      .filter((s) => !s.archived && s.stacked)
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || (a.z ?? 0) - (b.z ?? 0));
+    const idx = stack.findIndex((s) => s.id === id);
+    if (idx < 0) return list;
+    const nextStack = moveInList(stack, idx, id, op);
+    if (!nextStack || nextStack.every((s, i) => s.id === stack[i].id)) return list;
+    const orders = stack.map((s) => s.order ?? 0).sort((a, b) => a - b);
+    const orderById = new Map(nextStack.map((s, i) => [s.id, orders[i]]));
+    return list.map((s) => (orderById.has(s.id) ? { ...s, order: orderById.get(s.id)! } : s));
+  }
+
+  const desk = list.filter((s) => !s.archived);
+  const peers = desk
+    .filter((s) => !s.stacked && s.onTop === target.onTop)
+    .sort((a, b) => (a.z ?? 0) - (b.z ?? 0));
+  const idx = peers.findIndex((s) => s.id === id);
+  if (idx < 0) return list;
+  const nextPeers = moveInList(peers, idx, id, op);
+  if (!nextPeers || nextPeers.every((s, i) => s.id === peers[i].id)) return list;
+
+  const sorted = desk
+    .map((s, i) => ({ s, i }))
+    .sort((a, b) => (a.s.z ?? 0) - (b.s.z ?? 0) || a.i - b.i)
+    .map((x) => x.s);
+  const peerIds = new Set(peers.map((s) => s.id));
+  let p = 0;
+  const merged = sorted.map((s) => (peerIds.has(s.id) ? nextPeers[p++] : s));
+  const zById = new Map(merged.map((s, i) => [s.id, i + 1]));
+  return list.map((s) => (zById.has(s.id) ? { ...s, z: zById.get(s.id)! } : s));
+}
+
 export function saveStickers(list: Sticker[]): void {
   try {
     if (!list.length) localStorage.removeItem(STORE_KEY);

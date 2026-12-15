@@ -391,8 +391,9 @@ export class LiteOSStickers extends MachineElement {
   };
 
   private onHoverMove = (e: PointerEvent) => {
-    // Hover only matters between gestures; while dragging or resizing the card
-    // is following the pointer already.
+    // Hover only matters between gestures; a pointer held down while dragging a
+    // window or resizing should not also pull stacked notes out.
+    if (e.buttons !== 0) return;
     if (!this.drag && !this.resizing) this.updateHover(e);
   };
 
@@ -520,6 +521,20 @@ export class LiteOSStickers extends MachineElement {
   private updateHover(e: PointerEvent) {
     const desk = this.deskRect();
     if (!desk) return;
+    // A window (or any other overlay: boot screen, dock, dialog) covering the
+    // pile steals the pointer. Only peek when the pointer is actually on a
+    // sticker/menu or on bare desk, not through something sitting above it.
+    const hit = document.elementFromPoint(e.clientX, e.clientY);
+    const onSticker = !!hit?.closest("[data-sticker], [data-note-menu]");
+    const onBareDesk =
+      !hit || !!hit.closest(".kde-wallpaper") || hit.matches("#app, body, html");
+    if (!onSticker && !onBareDesk) {
+      if (this.hoverPeek !== null) {
+        this.hoverPeek = null;
+        this.requestUpdate();
+      }
+      return;
+    }
     let best: { id: string; z: number } | null = null;
     for (const s of this.machine.deskNotes) {
       if (!s.stacked) continue;

@@ -71,6 +71,10 @@ lite_os/
 └── README.md
 ```
 
+## Development Guidelines
+
+UI tokens, window/drag architecture, styling and coding conventions are documented in [docs/GUIDELINES.md](docs/GUIDELINES.md). All desktop windows and sticky notes share the pointer/drag module in `src/components/drag.ts`.
+
 ## Quick Start
 
 ```bash

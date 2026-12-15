@@ -1,5 +1,6 @@
 import { html, nothing } from "lit";
 import { MachineElement } from "./machine-element";
+import { beginDrag, beginPointerSession, type DragHandle } from "./drag";
 import type { Machine } from "../machine";
 import {
   NOTE_COLORS,
@@ -95,23 +96,8 @@ export class LiteOSStickers extends MachineElement {
   /** Per-note right-click menu, positioned at the cursor. */
   declare noteMenu: { x: number; y: number; id: string } | null;
 
-  private drag: {
-    id: string;
-    el: HTMLElement;
-    dx: number;
-    dy: number;
-    moved: boolean;
-    startLeft: number;
-    startTop: number;
-    posLeft: number;
-    posTop: number;
-    width: number;
-    height: number;
-    deskLeft: number;
-    deskTop: number;
-    deskWidth: number;
-    deskHeight: number;
-  } | null = null;
+  private drag: DragHandle | null = null;
+  private resizing: DragHandle | null = null;
   private resize: {
     id: string;
     el: HTMLElement;
@@ -134,9 +120,6 @@ export class LiteOSStickers extends MachineElement {
    * drag except the note under the cursor, so this is measured at the start.
    */
   private snapTargets: { x: number[]; y: number[] } | null = null;
-  /** Coalesce pointermove work to one per animation frame. */
-  private moveFrame = 0;
-  private pendingMove: PointerEvent | null = null;
   /** Fixed overlay for alignment guides; created lazily, moved with transforms. */
   private guideHost: HTMLDivElement | null = null;
   private guideV: HTMLDivElement[] = [];
@@ -166,9 +149,7 @@ export class LiteOSStickers extends MachineElement {
     // though those events never reach this layer (it sits above the desk and is
     // pointer-events-none on empty space).
     window.addEventListener("pointerdown", this.onWindowPointerDown, true);
-    window.addEventListener("pointermove", this.onPointerMove);
-    window.addEventListener("pointerup", this.onPointerUp);
-    window.addEventListener("pointercancel", this.onPointerUp);
+    window.addEventListener("pointermove", this.onHoverMove);
     window.addEventListener("contextmenu", this.onWindowContextMenu, true);
     window.addEventListener("keydown", this.onWindowKeyDown);
   }
@@ -181,12 +162,16 @@ export class LiteOSStickers extends MachineElement {
     this.removeEventListener("blur", this.onBlur, true);
     this.removeEventListener("keydown", this.onKeyDown);
     window.removeEventListener("pointerdown", this.onWindowPointerDown, true);
-    window.removeEventListener("pointermove", this.onPointerMove);
-    window.removeEventListener("pointerup", this.onPointerUp);
-    window.removeEventListener("pointercancel", this.onPointerUp);
+    window.removeEventListener("pointermove", this.onHoverMove);
     window.removeEventListener("contextmenu", this.onWindowContextMenu, true);
     window.removeEventListener("keydown", this.onWindowKeyDown);
-    if (this.moveFrame) { cancelAnimationFrame(this.moveFrame); this.moveFrame = 0; }
+    this.drag?.cancel();
+    this.drag = null;
+    this.resizing?.cancel();
+    this.resizing = null;
+    this.resize = null;
+    this.snapTargets = null;
+    this.hideGuides();
     this.destroyGuides();
   }
 
@@ -229,7 +214,6 @@ export class LiteOSStickers extends MachineElement {
       if (!dr) return;
       e.preventDefault();
       e.stopPropagation();
-      el.setPointerCapture?.(e.pointerId);
       // Anchor the top-left: the note grows down-right, its start x/y never move.
       const w0 = el.offsetWidth;
       const h0 = el.offsetHeight;
@@ -249,7 +233,22 @@ export class LiteOSStickers extends MachineElement {
       };
       this.buildSnapTargets(s.id);
       this.syncGuideHost(dr);
-      el.setAttribute("data-resizing", "");
+      this.resizing = beginPointerSession({
+        el,
+        event: e,
+        attribute: "data-resizing",
+        preventDefault: false,
+        onFrame: (ev) => this.applyResize(ev),
+        onEnd: () => this.finishResize(),
+        onCancel: () => {
+          this.resizing = null;
+          this.resize = null;
+          this.snapTargets = null;
+          el.style.width = "";
+          el.style.height = "";
+          this.hideGuides();
+        },
+      });
       return;
     }
 
@@ -277,31 +276,48 @@ export class LiteOSStickers extends MachineElement {
     const desk = this.deskRect();
     if (!desk) return;
     const rect = el.getBoundingClientRect();
-    const startLeft = rect.left - desk.left;
-    const startTop = rect.top - desk.top;
-    this.drag = {
-      id: s.id,
-      el,
-      dx: e.clientX - rect.left,
-      dy: e.clientY - rect.top,
-      moved: false,
-      startLeft,
-      startTop,
-      posLeft: startLeft,
-      posTop: startTop,
-      width: rect.width,
-      height: rect.height,
-      deskLeft: desk.left,
-      deskTop: desk.top,
-      deskWidth: desk.width,
-      deskHeight: desk.height,
-    };
     this.buildSnapTargets(s.id);
     this.syncGuideHost(desk);
-    el.setAttribute("data-dragging", "");
-    el.style.transform = "";
-    el.setPointerCapture?.(e.pointerId);
-    e.preventDefault();
+    let guideX: number | null = null;
+    let guideY: number | null = null;
+    this.drag = beginDrag({
+      el,
+      event: e,
+      bounds: desk,
+      x: rect.left - desk.left,
+      y: rect.top - desk.top,
+      width: rect.width,
+      height: rect.height,
+      grabX: e.clientX - rect.left,
+      grabY: e.clientY - rect.top,
+      constrain: (raw, ctx) => {
+        let x = raw.x;
+        let y = raw.y;
+        const v = this.nearestLine(this.snapTargets?.x ?? [], [x, x + ctx.width / 2, x + ctx.width]);
+        const hz = this.nearestLine(this.snapTargets?.y ?? [], [y, y + ctx.height / 2, y + ctx.height]);
+        if (v) x += v.d;
+        if (hz) y += hz.d;
+        guideX = v?.line ?? null;
+        guideY = hz?.line ?? null;
+        return { point: { x, y } };
+      },
+      onMove: () => {
+        this.showGuides({ width: desk.width, height: desk.height }, guideX, guideY);
+      },
+      onEnd: (point, moved) => {
+        this.drag = null;
+        this.snapTargets = null;
+        this.hideGuides();
+        if (moved && desk.width && desk.height) {
+          this.machine.moveSticker(s.id, Math.min(1, Math.max(0, point.x / desk.width)), Math.min(1, Math.max(0, point.y / desk.height)));
+        }
+      },
+      onCancel: () => {
+        this.drag = null;
+        this.snapTargets = null;
+        this.hideGuides();
+      },
+    });
   };
 
   /**
@@ -374,78 +390,49 @@ export class LiteOSStickers extends MachineElement {
     this.machine.editSticker(null);
   };
 
-  private onPointerMove = (e: PointerEvent) => {
+  private onHoverMove = (e: PointerEvent) => {
     // Hover only matters between gestures; while dragging or resizing the card
     // is following the pointer already.
-    if (!this.drag && !this.resize) this.updateHover(e);
-    if (!this.drag && !this.resize) return;
-    // A lost pointerup (released outside the page, focus stolen, touch cancelled)
-    // must not leave the card glued to the cursor.
-    if ((e.buttons & 1) === 0) {
-      this.onPointerUp();
-      return;
-    }
-    this.pendingMove = e;
-    if (this.moveFrame) return;
-    this.moveFrame = requestAnimationFrame(() => {
-      this.moveFrame = 0;
-      const ev = this.pendingMove;
-      this.pendingMove = null;
-      if (ev) this.applyMove(ev);
-    });
+    if (!this.drag && !this.resizing) this.updateHover(e);
   };
 
-  private applyMove(e: PointerEvent) {
-    if (this.resize) {
-      const r = this.resize;
-      const el = r.el;
-      // Growth is bounded both by the size limits and by the desk edge, so a
-      // note can never be dragged past the right/bottom of the window.
-      const maxW = Math.min(NOTE_MAX_W, r.deskWidth - r.left);
-      const maxH = Math.min(NOTE_MAX_H, r.deskHeight - r.top);
-      let w = Math.min(maxW, Math.max(NOTE_MIN_W, r.w + (e.clientX - r.startX)));
-      let h = Math.min(maxH, Math.max(NOTE_MIN_H, r.h + (e.clientY - r.startY)));
+  private applyResize(e: PointerEvent) {
+    const r = this.resize;
+    if (!r) return;
+    const el = r.el;
+    // Growth is bounded both by the size limits and by the desk edge, so a
+    // note can never be dragged past the right/bottom of the window.
+    const maxW = Math.min(NOTE_MAX_W, r.deskWidth - r.left);
+    const maxH = Math.min(NOTE_MAX_H, r.deskHeight - r.top);
+    let w = Math.min(maxW, Math.max(NOTE_MIN_W, r.w + (e.clientX - r.startX)));
+    let h = Math.min(maxH, Math.max(NOTE_MIN_H, r.h + (e.clientY - r.startY)));
 
-      // Snap the moving right/bottom edges to nearby notes, then fall back to
-      // the default size so a note can be squared up by eye.
-      const gx = this.nearestLine(this.snapTargets?.x ?? [], [r.left + w]);
-      const gy = this.nearestLine(this.snapTargets?.y ?? [], [r.top + h]);
-      if (gx) w = Math.min(maxW, Math.max(NOTE_MIN_W, w + gx.d));
-      else if (Math.abs(w - NOTE_DEFAULT_W) <= SNAP) w = NOTE_DEFAULT_W;
-      if (gy) h = Math.min(maxH, Math.max(NOTE_MIN_H, h + gy.d));
-      else if (Math.abs(h - NOTE_DEFAULT_H) <= SNAP) h = NOTE_DEFAULT_H;
+    // Snap the moving right/bottom edges to nearby notes, then fall back to
+    // the default size so a note can be squared up by eye.
+    const gx = this.nearestLine(this.snapTargets?.x ?? [], [r.left + w]);
+    const gy = this.nearestLine(this.snapTargets?.y ?? [], [r.top + h]);
+    if (gx) w = Math.min(maxW, Math.max(NOTE_MIN_W, w + gx.d));
+    else if (Math.abs(w - NOTE_DEFAULT_W) <= SNAP) w = NOTE_DEFAULT_W;
+    if (gy) h = Math.min(maxH, Math.max(NOTE_MIN_H, h + gy.d));
+    else if (Math.abs(h - NOTE_DEFAULT_H) <= SNAP) h = NOTE_DEFAULT_H;
 
-      r.posW = w;
-      r.posH = h;
-      el.style.width = `${w}px`;
-      el.style.height = `${h}px`;
-      this.showGuides({ width: r.deskWidth, height: r.deskHeight }, gx?.line ?? null, gy?.line ?? null);
-      return;
-    }
-    if (!this.drag) return;
-    const d = this.drag;
-    const el = d.el;
-    d.moved = true;
+    r.posW = w;
+    r.posH = h;
+    el.style.width = `${w}px`;
+    el.style.height = `${h}px`;
+    this.showGuides({ width: r.deskWidth, height: r.deskHeight }, gx?.line ?? null, gy?.line ?? null);
+  }
 
-    let left = e.clientX - d.dx - d.deskLeft;
-    let top = e.clientY - d.dy - d.deskTop;
-
-    const v = this.nearestLine(this.snapTargets?.x ?? [], [left, left + d.width / 2, left + d.width]);
-    const hz = this.nearestLine(this.snapTargets?.y ?? [], [top, top + d.height / 2, top + d.height]);
-    if (v) left += v.d;
-    if (hz) top += hz.d;
-
-    // Keep the whole note inside the desk: the grab point may ask to go past an
-    // edge, but the note itself stops flush against it.
-    left = Math.min(Math.max(0, left), Math.max(0, d.deskWidth - d.width));
-    top = Math.min(Math.max(0, top), Math.max(0, d.deskHeight - d.height));
-    d.posLeft = left;
-    d.posTop = top;
-
-    // Move on the compositor: the card stays where layout put it, and a
-    // transform follows the pointer without re-laying out the desk each frame.
-    el.style.transform = `translate3d(${left - d.startLeft}px, ${top - d.startTop}px, 0)`;
-    this.showGuides({ width: d.deskWidth, height: d.deskHeight }, v?.line ?? null, hz?.line ?? null);
+  private finishResize() {
+    const r = this.resize;
+    this.resizing = null;
+    this.resize = null;
+    this.snapTargets = null;
+    this.hideGuides();
+    if (!r) return;
+    r.el.style.width = "";
+    r.el.style.height = "";
+    this.machine.resizeSticker(r.id, r.posW, r.posH);
   }
 
   /** Closest target line within SNAP of any value; returns its delta and coordinate. */
@@ -522,39 +509,6 @@ export class LiteOSStickers extends MachineElement {
     this.guideV = [];
     this.guideH = [];
   }
-
-  private onPointerUp = () => {
-    if (this.moveFrame) { cancelAnimationFrame(this.moveFrame); this.moveFrame = 0; }
-    this.pendingMove = null;
-    const drag = this.drag;
-    const resize = this.resize;
-
-    // Clear gesture state before touching the model: a resize/move can trigger
-    // a synchronous re-render, and leaving `drag` set would let one more
-    // pointermove (or pointerup) re-enter with stale state.
-    this.drag = null;
-    this.resize = null;
-    this.snapTargets = null;
-    this.hideGuides();
-
-    if (drag) {
-      const { id, el, moved, posLeft, posTop, deskWidth, deskHeight } = drag;
-      el.removeAttribute("data-dragging");
-      el.style.transform = "";
-      // A press that never moved is a click, not a drop: keep the note where
-      // and how it was (still stacked, still held out).
-      if (moved && deskWidth && deskHeight) {
-        this.machine.moveSticker(id, Math.min(1, Math.max(0, posLeft / deskWidth)), Math.min(1, Math.max(0, posTop / deskHeight)));
-      }
-    }
-    if (resize) {
-      const { id, el, posW, posH } = resize;
-      el.removeAttribute("data-resizing");
-      el.style.width = "";
-      el.style.height = "";
-      this.machine.resizeSticker(id, posW, posH);
-    }
-  };
 
   // ── interaction ────────────────────────────────────────────
   /**

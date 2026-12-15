@@ -1,14 +1,14 @@
 /**
- * Terminal UI module — xterm.js based terminal
+ * Terminal UI module — wterm based terminal
  *
  * Renders the guest's console output and sends keyboard input back.
- * Uses xterm.js for a full-featured terminal emulator in the browser.
+ * Uses wterm (WASM-core + WebGL renderer) for a full-featured terminal
+ * emulator in the browser.
  */
 
-import { Terminal } from "@xterm/xterm";
-import { FitAddon } from "@xterm/addon-fit";
-import { WebLinksAddon } from "@xterm/addon-web-links";
-import "@xterm/xterm/css/xterm.css";
+import { WTerm } from "@wterm/dom";
+import "@wterm/dom/css";
+import type { TerminalThemeColors } from "@wterm/core";
 
 export interface TerminalHandlers {
   /** Called when the user types into the terminal — forward to unkernel vm.write() */
@@ -17,76 +17,64 @@ export interface TerminalHandlers {
   onReady?: () => void;
 }
 
+/** Dark theme for the standalone BrowserTerminal (console mode). */
+const consoleTheme: TerminalThemeColors = {
+  foreground: 0xe0e0e8,
+  background: 0x0a0a0f,
+  cursor: 0xe0e0e8,
+  palette: [
+    0x1e1e2e, 0xf38ba8, 0xa6e3a1, 0xf9e2af,
+    0x89b4fa, 0xf5c2e7, 0x94e2d5, 0xcdd6f4,
+    0x585b70, 0xf38ba8, 0xa6e3a1, 0xf9e2af,
+    0x89b4fa, 0xf5c2e7, 0x94e2d5, 0xffffff,
+  ],
+};
+
 export class BrowserTerminal {
-  private term: Terminal;
-  private fitAddon: FitAddon;
+  private term: WTerm;
   private container: HTMLElement;
+  private handlers: TerminalHandlers;
 
   constructor(container: HTMLElement, handlers: TerminalHandlers) {
     this.container = container;
-    this.term = new Terminal({
-      fontFamily: "'Cascadia Code', 'Fira Code', 'JetBrains Mono', monospace",
-      fontSize: 14,
+    this.handlers = handlers;
+    // Create wterm WITHOUT onData — see init() for why.
+    this.term = new WTerm(container, {
+      renderer: "webgl",
+      autoResize: true,
+      scrollbackLines: 10000,
       cursorBlink: true,
-      scrollback: 10000,
-      convertEol: false,
-      theme: {
-        background: "#0a0a0f",
-        foreground: "#e0e0e8",
-        cursor: "#e0e0e8",
-        selectionBackground: "#264f78",
-        black: "#1e1e2e",
-        red: "#f38ba8",
-        green: "#a6e3a1",
-        yellow: "#f9e2af",
-        blue: "#89b4fa",
-        magenta: "#f5c2e7",
-        cyan: "#94e2d5",
-        white: "#cdd6f4",
-        brightBlack: "#585b70",
-        brightRed: "#f38ba8",
-        brightGreen: "#a6e3a1",
-        brightYellow: "#f9e2af",
-        brightBlue: "#89b4fa",
-        brightMagenta: "#f5c2e7",
-        brightCyan: "#94e2d5",
-        brightWhite: "#ffffff",
-      },
     });
+  }
 
-    this.fitAddon = new FitAddon();
-    this.term.loadAddon(this.fitAddon);
-    this.term.loadAddon(new WebLinksAddon());
-
-    this.term.open(container);
-    this.fitAddon.fit();
-
-    // Forward user input to the unkernel guest
-    this.term.onData((data) => {
-      handlers.onInput(data);
-    });
-
-    // Handle resize
-    const resizeObserver = new ResizeObserver(() => {
-      this.fitAddon.fit();
-    });
-    resizeObserver.observe(container);
-
-    handlers.onReady?.();
+  /** Async init — loads WASM core, sets theme, connects input, signals ready.
+   *
+   * onData is connected AFTER init() because during init the WASM core may
+   * produce bridge responses (device queries, theme reports) that wterm sends
+   * through onData via _drainResponses().  If onData is connected to the VM
+   * at that point, those responses go to the VM as "user input" and produce
+   * garbage characters (e.g. a stray "W").  Leaving onData null during init
+   * silently drops those responses.
+   */
+  async init(): Promise<void> {
+    await this.term.init();
+    this.term.setThemeColors(consoleTheme);
+    try { this.term.fit(); } catch {}
+    // Connect input forwarding now that init is done.
+    this.term.onData = (data) => {
+      this.handlers.onInput(data);
+    };
+    this.handlers.onReady?.();
   }
 
   /** Write output from the guest to the terminal display */
   write(data: string | Uint8Array): void {
-    if (data instanceof Uint8Array) {
-      this.term.write(new TextDecoder().decode(data));
-    } else {
-      this.term.write(data);
-    }
+    this.term.write(data);
   }
 
   /** Clear the terminal */
   clear(): void {
-    this.term.clear();
+    this.term.write("\x1b[2J\x1b[3J\x1b[H");
   }
 
   /** Write a message with a prefix (for system messages) */
@@ -101,6 +89,6 @@ export class BrowserTerminal {
 
   /** Dispose the terminal */
   dispose(): void {
-    this.term.dispose();
+    this.term.destroy();
   }
 }

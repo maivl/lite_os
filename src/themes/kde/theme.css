@@ -186,24 +186,24 @@ body {
   opacity: 0.75;
 }
 
-/* xterm owns its inner DOM. The padding lives on .xterm itself, not on its
-   parent: FitAddon measures the parent's height and subtracts the terminal
-   element's own padding, so padding anywhere else is miscounted and the
-   last row renders past the pane. */
+/* wterm owns its inner DOM. The padding lives on .wterm itself, not on its
+   parent: wterm's autoResize measures the parent's height and subtracts the
+   terminal element's own padding, so padding anywhere else is miscounted and
+   the last row renders past the pane. */
 [data-term-host] { position: absolute; inset: 0; }
-/* An inactive tab's pane is hidden, not removed: a live xterm keeps its
+/* An inactive tab's pane is hidden, not removed: a live wterm keeps its
    buffer and its measured size, and comes back where it was. `visibility`
    inherits, so a hidden window hides every pane with it. */
 [data-term-host][data-active="false"] { visibility: hidden; }
-[data-term-host] .xterm { height: 100%; padding: 10px 16px 12px; }
-[data-term-host] .xterm-viewport { background: transparent !important; }
-[data-term-host] .xterm-viewport::-webkit-scrollbar { width: 10px; }
-[data-term-host] .xterm-viewport::-webkit-scrollbar-thumb {
+[data-term-host] .wterm { height: 100%; padding: 10px 16px 12px; }
+[data-term-host] .wterm { background: transparent !important; }
+[data-term-host] .wterm::-webkit-scrollbar { width: 10px; }
+[data-term-host] .wterm::-webkit-scrollbar-thumb {
   background: var(--k-border); border-radius: 5px;
   border: 3px solid transparent; background-clip: content-box;
 }
-[data-term-host] .xterm-viewport::-webkit-scrollbar-thumb:hover { background: var(--k-border-strong); background-clip: content-box; }
-[data-term-host] .xterm-viewport::-webkit-scrollbar-track { background: transparent; }
+[data-term-host] .wterm::-webkit-scrollbar-thumb:hover { background: var(--k-border-strong); background-clip: content-box; }
+[data-term-host] .wterm::-webkit-scrollbar-track { background: transparent; }
 
 /* App components contribute no box of their own: each renders one root
    element into the light DOM, and that element is laid out by its parent —

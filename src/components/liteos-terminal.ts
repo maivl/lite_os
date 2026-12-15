@@ -1,7 +1,6 @@
 import { html, nothing } from "lit";
-import { Terminal } from "@xterm/xterm";
-import { FitAddon } from "@xterm/addon-fit";
-import "@xterm/xterm/css/xterm.css";
+import { WTerm } from "@wterm/dom";
+import "@wterm/dom/css";
 import { WindowElement } from "./window-element";
 import { closeButton } from "./ui";
 import { CONSOLE_ID, terminalTheme, type Machine, type Tab } from "../machine";
@@ -9,17 +8,23 @@ import { leaderGlyph, maxGlyph, minGlyph, plusGlyph, restoreGlyph, warningGlyph 
 
 /**
  * <liteos-terminal> — the terminal window: title bar, tab strip, and one
- * persistent xterm per tab.
+ * persistent wterm per tab.
  *
  * The window is never unmounted while minimized: the host takes a `hidden`
  * attribute and the stylesheet hides it with `visibility`, because unmounting
- * would tear down every xterm's DOM and lose its scrollback. Panes hide the
- * same way — never `display` — so a hidden xterm keeps a measurable size and
- * FitAddon can refit it when it comes back.
+ * would tear down every wterm's DOM and lose its scrollback. Panes hide the
+ * same way — never `display` — so a hidden wterm keeps a measurable size and
+ * fit() can refit it when it comes back.
  *
  * Terminals are mounted in `updated()`, keyed by tab id, not through a `ref`
- * directive: a ref recreated on every render would remount every xterm on
+ * directive: a ref recreated on every render would remount every wterm on
  * every state change.
+ *
+ * wterm uses a WASM core (Zig-compiled) for VT parsing and a WebGL2 renderer
+ * for GPU-accelerated drawing. init() is async (loads the WASM binary), so
+ * mount() adds the WTerm to the map immediately and completes init in the
+ * background — this prevents duplicate mounts if updated() fires again before
+ * the WASM is ready.
  *
  * Window geometry and dragging come from {@link WindowElement}.
  */
@@ -37,7 +42,7 @@ export class LiteOSTerminal extends WindowElement {
     return this.hidden || !(this.machine?.showWindow ?? true);
   }
 
-  private terms = new Map<string, { term: Terminal; fit: FitAddon }>();
+  private terms = new Map<string, WTerm>();
   private off: Array<() => void> = [];
   private fitTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -58,7 +63,7 @@ export class LiteOSTerminal extends WindowElement {
     window.removeEventListener("keydown", this.onKey, true);
     this.off.forEach((f) => f());
     this.off = [];
-    for (const { term } of this.terms.values()) term.dispose();
+    for (const term of this.terms.values()) term.destroy();
     this.terms.clear();
   }
 
@@ -70,6 +75,7 @@ export class LiteOSTerminal extends WindowElement {
   }
 
   protected onMachineBound = (machine: Machine) => {
+    console.log("[wterm] onMachineBound called, machine has consoleInput:", typeof machine.consoleInput);
     this.off.forEach((f) => f());
     this.off = [];
     const on = <T>(type: string, fn: (d: T) => void) => {
@@ -78,28 +84,31 @@ export class LiteOSTerminal extends WindowElement {
       this.off.push(() => machine.removeEventListener(type, h));
     };
 
-    on<{ text: string }>("console-output", ({ text }) => this.terms.get(CONSOLE_ID)?.term.write(text));
-    on<{ id: string; text: string }>("pty-output", ({ id, text }) => this.terms.get(id)?.term.write(text));
-    on<{ id: string }>("pty-closed", ({ id }) => this.terms.get(id)?.term.write("\r\n\x1b[2m[session ended]\x1b[0m\r\n"));
+    on<{ text: string }>("console-output", ({ text }) => {
+      console.log("[wterm] console-output", JSON.stringify(text).slice(0, 80));
+      this.terms.get(CONSOLE_ID)?.write(text);
+    });
+    on<{ id: string; text: string }>("pty-output", ({ id, text }) => this.terms.get(id)?.write(text));
+    on<{ id: string }>("pty-closed", ({ id }) => this.terms.get(id)?.write("\r\n\x1b[2m[session ended]\x1b[0m\r\n"));
     on<{ id: string }>("tab-attached", ({ id }) => {
-      const entry = this.terms.get(id);
-      if (!entry) return;
-      try { entry.fit.fit(); } catch {}
+      const term = this.terms.get(id);
+      if (!term) return;
+      try { term.fit(); } catch {}
     });
     on<{ id: string; message: string }>("tab-error", ({ id, message }) =>
-      this.terms.get(id)?.term.write(`\x1b[31mCould not open a shell here: ${message}\x1b[0m\r\n`),
+      this.terms.get(id)?.write(`\x1b[31mCould not open a shell here: ${message}\x1b[0m\r\n`),
     );
   }
 
-  /** Mount a pane that has no terminal yet; dispose terminals whose tab is gone. */
+  /** Mount a pane that has no terminal yet; destroy terminals whose tab is gone. */
   private syncPanes() {
     const m = this.machine;
     if (!m) return;
     const live = new Set(m.tabs.map((t) => t.id));
 
-    for (const [id, entry] of this.terms) {
+    for (const [id, term] of this.terms) {
       if (live.has(id)) continue;
-      entry.term.dispose();
+      term.destroy();
       this.terms.delete(id);
     }
 
@@ -111,30 +120,59 @@ export class LiteOSTerminal extends WindowElement {
     }
   }
 
-  private mount(tab: Tab, host: HTMLDivElement) {
-    const term = new Terminal({
-      fontFamily: "'JetBrains Mono', 'Cascadia Code', ui-monospace, monospace",
-      fontSize: 13,
+  private async mount(tab: Tab, host: HTMLDivElement) {
+    // Debug: raw listener on machine to see if it emits console-output at all
+    if (!(this as any)._rawListenerAdded) {
+      (this as any)._rawListenerAdded = true;
+      this.machine.addEventListener("console-output", (e: Event) => {
+        const text = (e as CustomEvent).detail?.text;
+        console.log("[wterm] RAW machine output:", typeof text === "string" ? JSON.stringify(text.slice(0, 60)) : text);
+      });
+      console.log("[wterm] raw listener added, machine phase:", (this.machine as any)._phase);
+    }
+    console.log("[wterm] mount start", tab.id, "host size:", host.offsetWidth, host.offsetHeight);
+    const term = new WTerm(host, {
+      renderer: "webgl",
+      autoResize: true,
+      scrollbackLines: 10000,
       cursorBlink: true,
-      theme: terminalTheme(this.machine.theme === "dark"),
     });
-    const fit = new FitAddon();
-    term.loadAddon(fit);
-    term.open(host);
-    try { fit.fit(); } catch {}
+    this.terms.set(tab.id, term);
 
-    term.onData((data) => {
+    try {
+      await term.init();
+      console.log("[wterm] init OK", tab.id, "cols:", term.cols, "rows:", term.rows);
+    } catch (err) {
+      console.error("[wterm] init FAILED", tab.id, err);
+      return;
+    }
+
+    try {
+      term.setThemeColors(terminalTheme(this.machine.theme === "dark"));
+      term.fit();
+      console.log("[wterm] fit OK", tab.id, "host size:", host.offsetWidth, host.offsetHeight);
+    } catch (err) {
+      console.error("[wterm] fit/theme FAILED", tab.id, err);
+    }
+
+    term.onData = (data) => {
+      console.log("[wterm] onData", tab.id, JSON.stringify(data));
       if (tab.kind === "console") this.machine.consoleInput(data);
       else this.machine.ptyInput(tab.id, data);
-    });
-    this.terms.set(tab.id, { term, fit });
+    };
+    console.log("[wterm] onData connected", tab.id);
+
     if (tab.kind === "pty") this.machine.ensurePty(tab.id, term.cols, term.rows);
-    if (tab.id === this.machine.activeId) term.focus();
+    if (tab.id === this.machine.activeId) {
+      term.focus();
+      console.log("[wterm] focused", tab.id);
+    }
   }
 
   private syncTheme() {
     const dark = this.machine?.theme === "dark";
-    for (const { term } of this.terms.values()) term.options.theme = terminalTheme(dark);
+    const theme = terminalTheme(dark);
+    for (const term of this.terms.values()) term.setThemeColors(theme);
   }
 
   private refitActive() {
@@ -142,12 +180,12 @@ export class LiteOSTerminal extends WindowElement {
     this.fitTimer = setTimeout(() => {
       const id = this.machine?.activeId;
       if (!id || !this.machine.showWindow) return;
-      const entry = this.terms.get(id);
-      if (!entry) return;
-      try { entry.fit.fit(); } catch {}
-      entry.term.focus();
+      const term = this.terms.get(id);
+      if (!term) return;
+      try { term.fit(); } catch {}
+      term.focus();
       const tab = this.machine.tabs.find((t) => t.id === id);
-      if (tab?.kind === "pty") this.machine.ptyResize(id, entry.term.cols, entry.term.rows);
+      if (tab?.kind === "pty") this.machine.ptyResize(id, term.cols, term.rows);
     }, 60);
   }
 

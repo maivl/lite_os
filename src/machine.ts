@@ -1,3 +1,4 @@
+import type { TerminalThemeColors } from "@wterm/core";
 import { createTailscaleConfig, handleTailscaleEvent, openTailscaleLogin, tailscaleLogout, type TailscaleStatus } from "./tailscale";
 import { WISP_CHOICES, hasOwnWispServer, loadWispChoice, saveWispChoice, selectedWispUrl, wispServers } from "./network";
 import { loadGitSettings, noteFilename, noteToMarkdown, saveGitSettings, type GitSettings } from "./git-settings";
@@ -71,28 +72,30 @@ export interface UploadJob {
 export const resolveTheme = (): Theme =>
   typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 
-export const terminalTheme = (dark: boolean) => ({
-  background: "rgba(0,0,0,0)",
-  foreground: dark ? "#e8e8e8" : "#1a1a1a",
-  cursor: dark ? "#7aa7f0" : "#2b6fd4",
-  cursorAccent: dark ? "#141414" : "#ffffff",
-  selectionBackground: dark ? "rgba(122,167,240,0.3)" : "rgba(43,111,212,0.18)",
-  black: dark ? "#565a5e" : "#1a1a1a",
-  red: dark ? "#e08a94" : "#b3261e",
-  green: dark ? "#8fc6a0" : "#1f6d3a",
-  yellow: dark ? "#d8b06a" : "#7a5200",
-  blue: dark ? "#8fb6e8" : "#1d5bab",
-  magenta: dark ? "#c9a2d0" : "#7b2f8a",
-  cyan: dark ? "#8ec7c7" : "#146b6b",
-  white: dark ? "#d2d2d2" : "#e8e8e8",
-  brightBlack: dark ? "#82868a" : "#6b6f75",
-  brightRed: dark ? "#efa5ad" : "#c9403a",
-  brightGreen: dark ? "#a9dab8" : "#2f8a4f",
-  brightYellow: dark ? "#ecd08f" : "#9a6a00",
-  brightBlue: dark ? "#aacbf2" : "#2b6fd4",
-  brightMagenta: dark ? "#ddbde3" : "#9a41a8",
-  brightCyan: dark ? "#aadcdc" : "#1c8a8a",
-  brightWhite: dark ? "#f5f5f5" : "#ffffff",
+const hex = (s: string): number => parseInt(s.slice(1), 16);
+
+export const terminalTheme = (dark: boolean): TerminalThemeColors => ({
+  foreground: hex(dark ? "#e8e8e8" : "#1a1a1a"),
+  background: hex(dark ? "#141414" : "#ffffff"),
+  cursor: hex(dark ? "#7aa7f0" : "#2b6fd4"),
+  palette: [
+    hex(dark ? "#565a5e" : "#1a1a1a"),   // 0 black
+    hex(dark ? "#e08a94" : "#b3261e"),   // 1 red
+    hex(dark ? "#8fc6a0" : "#1f6d3a"),   // 2 green
+    hex(dark ? "#d8b06a" : "#7a5200"),   // 3 yellow
+    hex(dark ? "#8fb6e8" : "#1d5bab"),   // 4 blue
+    hex(dark ? "#c9a2d0" : "#7b2f8a"),   // 5 magenta
+    hex(dark ? "#8ec7c7" : "#146b6b"),   // 6 cyan
+    hex(dark ? "#d2d2d2" : "#e8e8e8"),   // 7 white
+    hex(dark ? "#82868a" : "#6b6f75"),   // 8 bright black
+    hex(dark ? "#efa5ad" : "#c9403a"),   // 9 bright red
+    hex(dark ? "#a9dab8" : "#2f8a4f"),   // 10 bright green
+    hex(dark ? "#ecd08f" : "#9a6a00"),   // 11 bright yellow
+    hex(dark ? "#aacbf2" : "#2b6fd4"),   // 12 bright blue
+    hex(dark ? "#ddbde3" : "#9a41a8"),   // 13 bright magenta
+    hex(dark ? "#aadcdc" : "#1c8a8a"),   // 14 bright cyan
+    hex(dark ? "#f5f5f5" : "#ffffff"),   // 15 bright white
+  ],
 });
 
 const stripAnsi = (s: string): string => s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");

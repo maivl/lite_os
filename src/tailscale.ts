@@ -73,6 +73,31 @@ function validNodeState(x: unknown): ControlState | null {
   return x as ControlState;
 }
 
+const TS_ENABLED_KEY = "liteos.tailscale.on";
+
+/** Whether the node was switched on from the panel (kept across boots). */
+export function tailscaleEnabled(): boolean {
+  try { return localStorage.getItem(TS_ENABLED_KEY) === "1"; } catch { return false; }
+}
+
+export function setTailscaleEnabled(on: boolean): void {
+  try {
+    if (on) localStorage.setItem(TS_ENABLED_KEY, "1");
+    else localStorage.removeItem(TS_ENABLED_KEY);
+  } catch {}
+}
+
+/**
+ * Tailscale boots only when asked for: enabled from the panel, or a saved node
+ * identity / auth key exists. Starting it unconditionally made every boot
+ * await loading the Tailscale client for a tunnel most users never use.
+ */
+export function wantsTailscale(): boolean {
+  if (tailscaleEnabled()) return true;
+  const saved = loadSavedTailscale();
+  return !!saved.nodeState || !!saved.authKey;
+}
+
 export function loadSavedTailscale(): SavedTailscale {
   try {
     const raw = localStorage.getItem(TS_KEY);

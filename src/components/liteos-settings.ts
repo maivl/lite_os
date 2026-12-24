@@ -71,6 +71,7 @@ export class LiteOSSettings extends MachineElement {
       case "close": m.closeSettings(); break;
       case "login": m.openTsLogin(); this.opened = true; this.requestUpdate(); break;
       case "logout": void m.logoutTailscale(); break;
+      case "enable-ts": m.enableTailscale(); break;
       case "restart": m.restart(); break;
       case "restore-note": {
         const id = btn.dataset.id;
@@ -180,7 +181,13 @@ export class LiteOSSettings extends MachineElement {
       </div>
 
       <section class="flex flex-col gap-3 px-4 pb-4 pt-1.5">
-        ${ts.state === "off" ? html`<p class="text-[13px] leading-relaxed text-muted">Tailscale is not enabled.</p>` : nothing}
+        ${ts.state === "off" ? html`
+          <p class="text-[13px] leading-relaxed text-muted">Tailscale is off. Turn it on to join a tailnet on the next boot.</p>
+          <lion-button data-action="enable-ts"
+            class="mt-0.5 h-8 self-start rounded-control border border-line px-3 text-[12px] font-medium text-muted transition-colors duration-120 hover:border-line-strong hover:bg-raised hover:text-ink">
+            Enable Tailscale
+          </lion-button>
+        ` : nothing}
         ${ts.state === "loading" ? html`<p class="text-[13px] leading-relaxed text-muted">Starting the node.</p>` : nothing}
 
         ${ts.state === "needs-login" ? html`

@@ -14,13 +14,6 @@ export const filesGlyph = () => wrap(svg`<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2
 export const docGlyph = () => wrap(svg`<path d="M6 3h8l4 4v14H6z" /><path d="M14 3v4h4" /><path d="M9 12h6M9 15.5h6M9 8.5h2" />`);
 export const archiveGlyph = () => wrap(svg`<rect x="3.5" y="4.5" width="17" height="4" rx="1" /><path d="M5 8.5V18a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 18V8.5" /><path d="M10 12.5h4" />`);
 
-export const kickoffMark = () => svg`<svg viewBox="0 0 24 24" fill="none" aria-hidden="true" class="h-[22px] w-[22px]">
-  <rect x="2.5" y="2.5" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.5" />
-  <rect x="13.5" y="2.5" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.5" class="opacity-45" />
-  <rect x="2.5" y="13.5" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.5" class="opacity-45" />
-  <rect x="13.5" y="13.5" width="8" height="8" rx="1.5" stroke="var(--k-accent)" stroke-width="1.5" />
-</svg>`;
-
 /** A globe with a status-coloured dot: the network / tailnet indicator. */
 export const networkGlyph = (tone: string) => svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="h-5 w-5" aria-hidden="true">
   <circle cx="12" cy="12" r="8.5" class="opacity-55" />

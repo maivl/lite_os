@@ -37,8 +37,9 @@ export function App() {
     mq.addEventListener("change", syncTheme);
     machine.addEventListener("change", onMachine);
     const unguardContextMenu = installContextMenuGuard();
-    // Boot after the worker can serve the distro image from its cache, so the
-    // kernel's Range reads hit local bytes instead of racing install online.
+    // Boot once the offline worker can serve the distro image from its cache:
+    // the kernel reads it with Range requests. Install now blocks only on the
+    // shell + image (not the whole precache), so this wait is short.
     void registerOffline().finally(() => machine.start());
 
     onCleanup(() => {

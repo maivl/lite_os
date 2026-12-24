@@ -5,31 +5,95 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="color-scheme" content="light dark" />
   <title>lite_os — Alpine Linux</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#161616" media="(prefers-color-scheme: dark)" />
   <style>
-    /* Splash before React mounts: white desk, cool indicator. */
+    /* Splash before React mounts. It mirrors <liteos-boot> element-for-element
+       (same sizes, margins and line-heights) so the handoff to the boot overlay
+       is seamless — no jump of the lockup and no flash of the desk behind it. */
     html { background: #ffffff; }
     #splash {
       position: fixed; inset: 0; display: grid; place-items: center;
-      background: linear-gradient(180deg, #ffffff 0%, #fbfbfb 55%, #f2f2f2 100%);
+      background: radial-gradient(60% 50% at 50% 40%, rgba(74, 123, 242, 0.1), transparent 70%), #ffffff;
       font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans", sans-serif;
+      letter-spacing: -0.01em; color: #14161b;
     }
-    #splash .mark {
-      width: 40px; height: 40px; border-radius: 50%;
-      border: 2px solid #e2e2e2; border-top-color: #2b6fd4;
-      animation: turn 0.9s cubic-bezier(0.32, 0.72, 0, 1) infinite;
+    #splash .lockup { display: flex; flex-direction: column; align-items: center; }
+    #splash .badge { position: relative; display: grid; place-items: center; width: 96px; height: 96px; margin-bottom: 24px; }
+    #splash .ring-track { position: absolute; inset: 0; border-radius: 50%; border: 1px solid rgba(0, 0, 0, 0.1); }
+    #splash .ring {
+      position: absolute; inset: 0; border-radius: 50%;
+      border: 2px solid transparent; border-top-color: #4a7bf2;
+      animation: turn 2.4s linear infinite;
     }
-    @media (prefers-color-scheme: dark) {
-      html { background: #1a1a1a; }
-      #splash { background: linear-gradient(180deg, #262626 0%, #1f1f1f 55%, #141414 100%); }
-      #splash .mark { border-color: #3a3a3a; border-top-color: #7aa7f0; }
+    #splash .icon { width: 56px; height: 56px; filter: drop-shadow(0 6px 16px rgba(74, 123, 242, 0.3)); }
+    #splash .icon svg { width: 100%; height: 100%; display: block; }
+    #splash .name { font-size: 18px; font-weight: 600; line-height: 1.5; letter-spacing: -0.025em; margin-bottom: 4px; }
+    #splash .sub {
+      font-family: "SF Mono", "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+      font-size: 10px; line-height: 1.5; text-transform: uppercase; letter-spacing: 0.18em;
+      color: rgba(0, 0, 0, 0.45); margin-bottom: 28px;
+    }
+    #splash .status { font-size: 12px; font-weight: 500; line-height: 1.5; color: rgba(0, 0, 0, 0.7); margin-bottom: 8px; }
+    #splash .progress { display: flex; align-items: center; gap: 12px; width: 240px; }
+    #splash .track { flex: 1; height: 3px; overflow: hidden; border-radius: 999px; background: rgba(0, 0, 0, 0.1); }
+    #splash .fill { width: 4%; height: 100%; border-radius: 999px; background: #4a7bf2; }
+    #splash .pct {
+      width: 32px; flex-shrink: 0; text-align: right;
+      font-family: "SF Mono", "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+      font-size: 10px; line-height: 1.5; font-variant-numeric: tabular-nums; color: rgba(0, 0, 0, 0.5);
     }
     @keyframes turn { to { transform: rotate(360deg); } }
-    @media (prefers-reduced-motion: reduce) { #splash .mark { animation-duration: 2s; } }
+    @media (prefers-reduced-motion: reduce) { #splash .ring { animation-duration: 2.4s; } }
   </style>
 </head>
 <body>
   <div id="root">
-    <div id="splash"><div class="mark"></div></div>
+    <div id="splash">
+      <div class="lockup">
+        <div class="badge">
+          <span class="ring-track"></span>
+          <span class="ring"></span>
+          <span class="icon">
+            <svg viewBox="0 0 512 512" aria-hidden="true">
+              <defs>
+                <linearGradient id="sp-sym" gradientUnits="userSpaceOnUse" x1="150" y1="160" x2="370" y2="360">
+                  <stop offset="0" stop-color="#5a89f7"/>
+                  <stop offset="0.55" stop-color="#3568e8"/>
+                  <stop offset="1" stop-color="#274fd0"/>
+                </linearGradient>
+                <filter id="sp-rip" x="-20%" y="-20%" width="140%" height="140%">
+                  <feGaussianBlur stdDeviation="7"/>
+                </filter>
+              </defs>
+              <g transform="translate(256 256) scale(1.3) translate(-256 -256)">
+                <path d="M178 186 L250 256 L178 326" fill="none" stroke="url(#sp-sym)" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M280 326 H334" fill="none" stroke="url(#sp-sym)" stroke-opacity="0.88" stroke-width="40" stroke-linecap="round"/>
+              </g>
+              <g fill="none" stroke="#ffffff" filter="url(#sp-rip)" style="mix-blend-mode: screen">
+                <circle cx="256" cy="256" r="96" stroke-width="11" stroke-opacity="0.34"/>
+                <circle cx="256" cy="256" r="124" stroke-width="10" stroke-opacity="0.29"/>
+                <circle cx="256" cy="256" r="152" stroke-width="10" stroke-opacity="0.24"/>
+                <circle cx="256" cy="256" r="176" stroke-width="9" stroke-opacity="0.19"/>
+                <circle cx="256" cy="256" r="200" stroke-width="8" stroke-opacity="0.14"/>
+                <circle cx="256" cy="256" r="224" stroke-width="7" stroke-opacity="0.095"/>
+              </g>
+            </svg>
+          </span>
+        </div>
+        <div class="name">lite_os</div>
+        <div class="sub">Alpine Linux · aarch64</div>
+        <div class="status">Initializing</div>
+        <div class="progress">
+          <div class="track"><div class="fill"></div></div>
+          <div class="pct">0%</div>
+        </div>
+      </div>
+    </div>
   </div>
   <script type="module" src="/src/main.tsx"></script>
 </body>

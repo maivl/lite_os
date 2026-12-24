@@ -35,13 +35,17 @@ const RANGED = /[.]erofs$/i;
 // any time, and anything held only in JS would reset. Whether the image is
 // available is always read from the cache itself.
 
+// Install blocks only on what boot needs: the shell and the distro image.
+// The kernel reads the image with Range requests the moment the page boots, so
+// the worker must already serve it. Everything else — the ~12 MiB kernel WASM
+// among it — is filled in afterwards: passively by normal fetches as the app
+// uses them, and by a best-effort sweep once the worker is active.
+const CRITICAL = ["/", SHELL, "/alpine.erofs"];
+
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);
-    // Store each file on its own; one failing must not block the worker from
-    // installing. A file that is missing only means its request falls through
-    // to the network later, not that the whole offline cache is unusable.
-    await Promise.all(PRECACHE.map(async (url) => {
+    await Promise.all(CRITICAL.map(async (url) => {
       try {
         const res = await fetch(url, { cache: "reload" });
         if (res.ok) await cache.put(url, res);
@@ -53,6 +57,22 @@ self.addEventListener("install", (event) => {
   })());
 });
 
+/** Fill the rest of the offline cache after boot can proceed. Best effort. */
+async function precacheRest() {
+  // Wait for the boot's own downloads to land first; hashed assets they already
+  // fetched are then cached (passively or in the HTTP cache) and skipped here.
+  await new Promise((r) => setTimeout(r, 4000));
+  const cache = await caches.open(CACHE);
+  for (const url of PRECACHE) {
+    if (CRITICAL.indexOf(url) >= 0) continue;
+    try {
+      if (await cache.match(url)) continue;
+      const res = await fetch(url);
+      if (res.ok) await cache.put(url, res);
+    } catch (e) {}
+  }
+}
+
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
     const others = (await caches.keys()).filter((k) => k.indexOf("liteos-") === 0 && k !== CACHE);
@@ -60,6 +80,7 @@ self.addEventListener("activate", (event) => {
     const keep = others.length ? others[0] : null;
     await Promise.all(others.filter((k) => k !== keep).map((k) => caches.delete(k)));
     await self.clients.claim();
+    precacheRest();
   })());
 });
 
@@ -128,11 +149,17 @@ function whole(img) {
   return new Response(img.bytes, { status: 200, statusText: "OK", headers });
 }
 
+// The distro image is read once per worker lifetime: a range request then
+// slices a resident copy. Re-decoding the whole ~4 MiB cache entry for every
+// range cost seconds during boot, when the kernel reads many of them.
+let resident = null;
 /** The stored image as bytes + headers, or null if there is none. */
 async function storedImage(cache, path) {
+  if (resident && resident.path === path && resident.version === CACHE) return resident;
   const res = await matchAny(cache, path);
   if (!res) return null;
-  return { bytes: new Uint8Array(await res.arrayBuffer()), headers: res.headers };
+  resident = { path, version: CACHE, bytes: new Uint8Array(await res.arrayBuffer()), headers: res.headers };
+  return resident;
 }
 
 /**
@@ -147,7 +174,7 @@ function ensureImage(cache, path) {
   imagePending = (async () => {
     try {
       const res = await fetch(path, { cache: "reload" });
-      if (res.ok) await cache.put(path, res);
+      if (res.ok) { await cache.put(path, res); resident = null; }
     } catch (e) {
     } finally {
       imagePending = null;

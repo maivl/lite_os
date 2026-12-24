@@ -5,8 +5,19 @@ import { defineConfig, type Plugin } from "vite";
 import solid from "vite-plugin-solid";
 import { SW_TEMPLATE } from "./build/sw-template";
 
+/** gl/vk runtime assets are unused here (gpu/gl/vk are off), so never precached. */
+const PRECACHE_SKIP = /(^|\/)(virgl|kwvk-naga)[-.]/;
+
 /** Public files copied verbatim into dist; not in the bundle, so listed here. */
-const PUBLIC_FILES = ["/alpine.erofs"];
+const PUBLIC_FILES = [
+  "/alpine.erofs",
+  "/favicon.svg",
+  "/apple-touch-icon.png",
+  "/icon-192.png",
+  "/icon-512.png",
+  "/icon-maskable-512.png",
+  "/manifest.webmanifest",
+];
 const root = fileURLToPath(new URL(".", import.meta.url));
 
 /**
@@ -30,8 +41,27 @@ function offlineWorker(): Plugin {
     generateBundle(_options, bundle) {
       const files = Object.keys(bundle).filter((f) => !f.endsWith(".map"));
       const precache = Array.from(
-        new Set(["/", "/index.html", ...PUBLIC_FILES, ...files.map((f) => `/${f}`)]),
+        new Set([
+          "/",
+          "/index.html",
+          ...PUBLIC_FILES,
+          ...files.filter((f) => !PRECACHE_SKIP.test(f)).map((f) => `/${f}`),
+        ]),
       );
+
+      // Start the slow fetches while the page is still parsing: the worker
+      // script and the kernel WASM otherwise only begin downloading after the
+      // main bundle has loaded, React has mounted and the worker has started.
+      const workerChunk = files.find((f) => /(^|\/)kernel-worker-.*\.js$/.test(f));
+      const kernelWasm = files.find((f) => /(^|\/)unkernel-.*\.wasm$/.test(f));
+      const html = bundle["index.html"];
+      if (html?.type === "asset" && (workerChunk || kernelWasm)) {
+        const hints = [
+          workerChunk ? `<link rel="modulepreload" href="/${workerChunk}">` : "",
+          kernelWasm ? `<link rel="preload" as="fetch" href="/${kernelWasm}" crossorigin="anonymous">` : "",
+        ].filter(Boolean).join("\n    ");
+        html.source = String(html.source).replace("</head>", `  ${hints}\n</head>`);
+      }
 
       const hash = createHash("sha256");
       for (const name of files.sort()) {

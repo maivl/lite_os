@@ -1,7 +1,8 @@
 import { html, nothing } from "lit";
 import { MachineElement } from "./machine-element";
 import type { Machine } from "../machine";
-import { filesGlyph, kickoffMark, networkGlyph, peekGlyph, terminalGlyph } from "./icons";
+import { filesGlyph, networkGlyph, peekGlyph, terminalGlyph } from "./icons";
+import { appIcon } from "./logo";
 import { labelOf, toneOf } from "../status";
 
 interface MenuItem {
@@ -173,7 +174,7 @@ export class LiteOSDock extends MachineElement {
           <lion-button data-action="apps" aria-label="Applications" title="Applications"
             aria-expanded=${this.menu?.app ? "true" : "false"}
             class="flex h-9 w-9 items-center justify-center rounded-control transition-colors duration-120 ${this.menu?.app ? "bg-raised text-ink" : "text-ink hover:bg-raised"}">
-            ${kickoffMark()}
+            <span class="h-[22px] w-[22px] [filter:drop-shadow(0_1px_2px_rgba(40,84,200,0.3))]">${appIcon("dock")}</span>
           </lion-button>
 
           <span class="mx-1.5 h-5 w-px shrink-0 bg-line" aria-hidden="true"></span>

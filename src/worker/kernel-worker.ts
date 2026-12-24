@@ -89,6 +89,7 @@ ctx.addEventListener("message", async (event: MessageEvent) => {
     case "boot": {
       try {
         const config: BootConfig = msg.config;
+        const bootStart = performance.now();
 
         // Build network spec with Wisp backend
         const servers = Array.isArray(config.wispUrl) ? config.wispUrl : [config.wispUrl];
@@ -131,6 +132,12 @@ ctx.addEventListener("message", async (event: MessageEvent) => {
           // Raw console bytes: routed here, never forwarded as they are.
           onOutput: (bytes: Uint8Array) => {
             router.write(bytes);
+          },
+
+          // Forward the SDK's real boot stages (download → compile → memory →
+          // instantiate → start) so the page can drive an honest progress bar.
+          onProgress: (p: unknown) => {
+            ctx.postMessage({ type: "boot-progress", progress: p, at: Math.round(performance.now() - bootStart) });
           },
 
           // Forward Tailscale events to main thread

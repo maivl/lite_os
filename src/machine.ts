@@ -1,5 +1,5 @@
 import type { TerminalThemeColors } from "@wterm/core";
-import { createTailscaleConfig, handleTailscaleEvent, openTailscaleLogin, tailscaleLogout, type TailscaleStatus } from "./tailscale";
+import { createTailscaleConfig, handleTailscaleEvent, openTailscaleLogin, setTailscaleEnabled, tailscaleLogout, wantsTailscale, type TailscaleStatus } from "./tailscale";
 import { WISP_CHOICES, hasOwnWispServer, loadWispChoice, saveWispChoice, selectedWispUrl, wispServers } from "./network";
 import { loadGitSettings, noteFilename, noteToMarkdown, saveGitSettings, type GitSettings } from "./git-settings";
 import {
@@ -166,6 +166,9 @@ export class Machine extends EventTarget {
   private execSeq = 0;
   private tsPoll: ReturnType<typeof setInterval> | null = null;
   private bootTimeout: ReturnType<typeof setTimeout> | null = null;
+  private bootTicker: ReturnType<typeof setInterval> | null = null;
+  /** Progress won't creep past this until the next boot stage raises it. */
+  private bootCeil = 0;
   private disposed = false;
 
   get phase() { return this._phase; }
@@ -214,6 +217,70 @@ export class Machine extends EventTarget {
   private emit<T>(type: string, detail: T) { this.dispatchEvent(new CustomEvent(type, { detail })); }
   private log(line: string) { this._bootLogs = [...this._bootLogs, line]; this.changed(); }
 
+  /**
+   * Creep the progress toward the stage's ceiling so the bar advances
+   * continuously while a slow step (WASM load, kernel boot) is in flight,
+   * instead of jumping one milestone to the next.
+   */
+  private tickBoot(): void {
+    if (this._phase !== "booting") { this.stopBootTicker(); return; }
+    if (this._bootProgress >= this.bootCeil) return;
+    const step = Math.max(0.6, (this.bootCeil - this._bootProgress) * 0.12);
+    this._bootProgress = Math.min(this.bootCeil, this._bootProgress + step);
+    this.changed();
+  }
+  private startBootTicker(): void {
+    if (this.bootTicker) return;
+    this.bootTicker = setInterval(() => this.tickBoot(), 160);
+  }
+  private stopBootTicker(): void {
+    if (!this.bootTicker) return;
+    clearInterval(this.bootTicker);
+    this.bootTicker = null;
+  }
+
+  /**
+   * Drive progress from the SDK's real boot stages: download fills by bytes,
+   * then compile → memory → instantiate → start raise the ceiling the ticker
+   * eases toward.
+   */
+  private onBootProgress(p: { stage?: string; what?: string; loaded?: number; total?: number }): void {
+    const ceil = (v: number) => { this.bootCeil = Math.max(this.bootCeil, v); };
+    switch (p.stage) {
+      case "download": {
+        this._bootStatus = p.what === "kernel" ? "Downloading kernel" : "Loading files";
+        if (p.total && p.total > 0) {
+          const frac = Math.min(1, (p.loaded ?? 0) / p.total);
+          this._bootProgress = Math.max(this._bootProgress, 8 + frac * 40);
+          this.bootCeil = Math.max(this.bootCeil, this._bootProgress);
+        } else {
+          ceil(48);
+        }
+        break;
+      }
+      case "compile":
+        this._bootStatus = "Compiling kernel";
+        ceil(66);
+        break;
+      case "compiled":
+        ceil(70);
+        break;
+      case "memory":
+        this._bootStatus = "Allocating memory";
+        ceil(78);
+        break;
+      case "instantiate":
+        this._bootStatus = "Instantiating kernel";
+        ceil(85);
+        break;
+      case "start":
+        this._bootStatus = "Booting Alpine Linux";
+        ceil(92);
+        break;
+    }
+    this.changed();
+  }
+
   start(): void {
     if (this.worker || this.disposed) return;
     const worker = new Worker(new URL("./worker/kernel-worker.ts", import.meta.url), { type: "module" });
@@ -224,11 +291,28 @@ export class Machine extends EventTarget {
     const finishBoot = () => {
       if (bootDone) return;
       bootDone = true;
-      this._bootProgress = 100;
-      this._bootStatus = "Ready";
-      this._phase = "ready";
-      this.log("Ready.");
-      this.syncGitWatch();
+      this.stopBootTicker();
+      const reveal = () => {
+        this._bootProgress = 100;
+        this._bootStatus = "Ready";
+        this._phase = "ready";
+        this.log("Ready.");
+        this.syncGitWatch();
+      };
+      // A boot that beats the progress ceiling would otherwise cut the bar off
+      // mid-way; fill the last stretch over a few frames before revealing the desk.
+      const remaining = 100 - this._bootProgress;
+      if (remaining <= 1) { reveal(); return; }
+      let steps = 0;
+      const ramp = () => {
+        if (this.disposed) return;
+        steps++;
+        this._bootProgress = Math.min(100, this._bootProgress + remaining / 6);
+        this.changed();
+        if (steps >= 6) reveal();
+        else setTimeout(ramp, 30);
+      };
+      ramp();
     };
 
     worker.addEventListener("message", (e: MessageEvent) => {
@@ -239,14 +323,19 @@ export class Machine extends EventTarget {
           this.emit("console-output", { text });
           outputBuf += stripAnsi(text);
           if (outputBuf.length > 4096) outputBuf = outputBuf.slice(-4096);
-          if (outputBuf.includes("Welcome to Alpine")) { this._bootProgress = 80; this._bootStatus = "Starting services"; this.changed(); }
+          if (outputBuf.includes("Welcome to Alpine")) { this.bootCeil = 99; this._bootStatus = "Starting services"; this.changed(); }
           if (/[#$⇒]\s*$/.test(outputBuf)) finishBoot();
           break;
         }
         case "userspace": finishBoot(); break;
-        case "ready": this._bootProgress = 60; this._bootStatus = "Booting Alpine Linux"; this.log("Booting Alpine Linux"); break;
+        case "ready": this.bootCeil = 97; this._bootStatus = "Booting Alpine Linux"; this.log("Booting Alpine Linux"); break;
+        case "boot-progress": {
+          this.onBootProgress(msg.progress as { stage?: string; what?: string; loaded?: number; total?: number });
+          break;
+        }
         case "error":
           this._phase = "error";
+          this.stopBootTicker();
           this._bootStatus = `Error: ${msg.message}`;
           this.log(`Error: ${msg.message}`);
           break;
@@ -326,21 +415,31 @@ export class Machine extends EventTarget {
     });
 
     this._bootStatus = "Loading kernel";
-    this._bootProgress = 10;
+    this._bootProgress = 8;
+    this.bootCeil = 36;
+    this.startBootTicker();
     this.changed();
-    const tsConfig = createTailscaleConfig({ hostname: "liteos" });
+    const withTailscale = wantsTailscale();
     const bootWisp = wispServers();
     this._bootedWisp = bootWisp[0];
-    this.setTsStatus({ state: "loading" });
-    worker.postMessage({ type: "boot", config: { distro: "/alpine.erofs", wispUrl: bootWisp, memoryMiB: 256, tailscale: tsConfig } });
-    this._bootProgress = 30;
-    this.changed();
+    this.setTsStatus(withTailscale ? { state: "loading" } : { state: "off" });
+    worker.postMessage({
+      type: "boot",
+      config: {
+        distro: "/alpine.erofs",
+        wispUrl: bootWisp,
+        memoryMiB: 256,
+        tailscale: withTailscale ? createTailscaleConfig({ hostname: "liteos" }) : undefined,
+      },
+    });
+    this.bootCeil = 42;
 
     this.bootTimeout = setTimeout(() => { if (!bootDone) { this.log("Ready (timeout)"); finishBoot(); } }, 30000);
   }
 
   dispose(): void {
     this.disposed = true;
+    this.stopBootTicker();
     if (this.bootTimeout) clearTimeout(this.bootTimeout);
     if (this.gitWatch) { clearInterval(this.gitWatch); this.gitWatch = null; }
     this.stopTsPoll();
@@ -1278,6 +1377,12 @@ export class Machine extends EventTarget {
   }
 
   // ── tailscale ─────────────────────────────────────────────
+  /** Turn Tailscale on and reload so the next boot starts the node. */
+  enableTailscale(): void {
+    setTailscaleEnabled(true);
+    this.restart();
+  }
+
   openTsLogin(): void {
     const url = this._tsStatus.authUrl;
     if (url) openTailscaleLogin(url);

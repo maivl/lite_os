@@ -5,14 +5,33 @@
  */
 
 const READY_TIMEOUT = 20000;
-const CONFIRM_TIMEOUT = 5000;
+const CONFIRM_TIMEOUT = 1500;
 
 function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | null> {
-  return Promise.race([p, new Promise<null>((resolve) => setTimeout(() => resolve(null), ms))]);
+  return Promise.race([
+    p.catch(() => null),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), ms)),
+  ]);
+}
+
+/** Keep a long-lived tab current: check for a deploy on the user's triggers. */
+function watchUpdates(registration: ServiceWorkerRegistration): void {
+  const check = () => {
+    registration.update().catch(() => {});
+  };
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") check();
+  });
+  setInterval(check, 60 * 60 * 1000);
 }
 
 /** Ask the worker whether it can already serve the image; never blocks boot. */
-function confirmImage(): Promise<void> {
+async function confirmImage(registration: ServiceWorkerRegistration | null): Promise<void> {
+  const target =
+    navigator.serviceWorker.controller ??
+    registration?.active ??
+    (await navigator.serviceWorker.ready).active;
+  if (!target) return;
   return new Promise((resolve) => {
     const timer = setTimeout(finish, CONFIRM_TIMEOUT);
     function finish() {
@@ -24,7 +43,7 @@ function confirmImage(): Promise<void> {
       if (event.data?.type === "liteos-ready") finish();
     }
     navigator.serviceWorker.addEventListener("message", onMsg);
-    navigator.serviceWorker.controller?.postMessage({ type: "liteos-ready" });
+    target.postMessage({ type: "liteos-ready" });
   });
 }
 
@@ -37,22 +56,21 @@ function confirmImage(): Promise<void> {
 export async function registerOffline(): Promise<void> {
   if (!("serviceWorker" in navigator) || !import.meta.env.PROD) return;
 
-  const registration = await withTimeout(
+  const registrationP = withTimeout(
     navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }),
     5000,
   );
-  if (registration) {
-    // A page left open for days should still pick up a deploy. Check on the
-    // same triggers a user would: coming back to the tab, and a slow tick.
-    const check = () => {
-      registration.update().catch(() => {});
-    };
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") check();
-    });
-    setInterval(check, 60 * 60 * 1000);
+
+  // Already controlled by a worker from a previous visit: it is serving the
+  // cached image, so boot can start immediately; refresh the registration
+  // behind the boot instead of awaiting it.
+  if (navigator.serviceWorker.controller) {
+    registrationP.then((r) => { if (r) watchUpdates(r); }).catch(() => {});
+    return;
   }
 
+  const registration = await registrationP;
+  if (registration) watchUpdates(registration);
   await withTimeout(navigator.serviceWorker.ready, READY_TIMEOUT);
-  await confirmImage();
+  await confirmImage(registration);
 }

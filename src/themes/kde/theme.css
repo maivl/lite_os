@@ -196,6 +196,11 @@ body {
    inherits, so a hidden window hides every pane with it. */
 [data-term-host][data-active="false"] { visibility: hidden; }
 [data-term-host] .wterm { height: 100%; padding: 10px 16px 12px; }
+/* CJK fallback: wterm's default stack is Latin-only, and an arbitrary system
+   fallback can vary in advance width between machines. */
+[data-term-host] .wterm {
+  --term-font-family: "SF Mono", "JetBrains Mono", "Menlo", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", monospace;
+}
 [data-term-host] .wterm { background: transparent !important; }
 [data-term-host] .wterm::-webkit-scrollbar { width: 10px; }
 [data-term-host] .wterm::-webkit-scrollbar-thumb {

@@ -58,10 +58,50 @@ type Spawnable = {
   exec(
     file: string,
     args?: readonly string[],
-    opts?: { cwd?: string; input?: string | Uint8Array; timeout?: number },
+    opts?: { cwd?: string; input?: string | Uint8Array; timeout?: number; user?: string | number },
   ): Promise<{ stdout: string; stderr: string; exitCode: number | null }>;
 };
 const instance = (): Spawnable | null => vm as unknown as Spawnable | null;
+
+/**
+ * Defaults the guest should have without anyone configuring anything: a UTF-8
+ * locale and LESSCHARSET for every shell (login shells read /etc/profile.d,
+ * interactive non-login ones read kw-*.sh through /usr/lib/kw/shrc), plus a
+ * system gitconfig that never escapes non-ASCII paths or commit messages.
+ * Written through root once; markers keep later boots from writing again.
+ */
+const GUEST_DEFAULTS = [
+  "set -e",
+  "P=/etc/profile.d/kw-utf8.sh",
+  "if ! grep -q 'liteos-utf8' \"$P\" 2>/dev/null; then",
+  "mkdir -p /etc/profile.d",
+  "cat > \"$P\" <<'LITEOS_UTF8'",
+  "# liteos-utf8",
+  'case "${LANG:-}" in ""|C|POSIX) export LANG=C.UTF-8 ;; esac',
+  'case "${LC_ALL:-}" in ""|C|POSIX) export LC_ALL=C.UTF-8 ;; esac',
+  'export CHARSET=${CHARSET:-UTF-8}',
+  'export LESSCHARSET=${LESSCHARSET:-utf-8}',
+  "LITEOS_UTF8",
+  "fi",
+  "if [ ! -f /etc/gitconfig ]; then",
+  "cat > /etc/gitconfig <<'LITEOS_GIT'",
+  "[core]",
+  "\tquotepath = false",
+  "[i18n]",
+  "\tcommitEncoding = utf-8",
+  "\tlogOutputEncoding = utf-8",
+  "LITEOS_GIT",
+  "fi",
+].join("\n");
+
+async function seedGuestDefaults(inst: Spawnable | null): Promise<void> {
+  if (!inst) return;
+  try {
+    await inst.exec("/bin/sh", ["-c", GUEST_DEFAULTS], { user: "root", timeout: 20000 });
+  } catch {
+    // Best effort: the image's own profile still gives login shells LANG.
+  }
+}
 
 /** Read a pty's output stream until it ends, forwarding every chunk. */
 async function pumpPty(id: string, pty: Pty): Promise<void> {
@@ -160,6 +200,9 @@ ctx.addEventListener("message", async (event: MessageEvent) => {
         // replacing the backend adds reachability probing through TCP.
         const stack = (vm as unknown as { net?: { backend?: NetBackend } }).net;
         if (stack?.backend) stack.backend = withPing(stack.backend);
+
+        // Seed UTF-8/git defaults off the boot path, once the guest is up.
+        void seedGuestDefaults(instance());
 
         ctx.postMessage({ type: "ready" });
       } catch (err) {

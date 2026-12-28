@@ -162,7 +162,25 @@ export class LiteOSTerminal extends WindowElement {
     };
     console.log("[wterm] onData connected", tab.id);
 
+    let stickToBottom = true;
+    let settling = false;
+    const el = term.element;
+    el.addEventListener("scroll", () => {
+      if (settling) return;
+      stickToBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 5;
+    }, { passive: true });
+
     term.onResize = (cols, rows) => {
+      const wasAtBottom = stickToBottom;
+      settling = true;
+      requestAnimationFrame(() => {
+        settling = false;
+        if (!wasAtBottom) return;
+        if (el.scrollHeight - el.scrollTop - el.clientHeight >= 5) {
+          el.scrollTop = el.scrollHeight;
+        }
+        stickToBottom = true;
+      });
       if (tab.kind === "console") this.machine.consoleResize(cols, rows);
       else this.machine.ptyResize(tab.id, cols, rows);
     };

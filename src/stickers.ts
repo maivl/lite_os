@@ -67,6 +67,8 @@ export interface Sticker {
   order?: number;
   /** Real .md filename, when it cannot be derived from the id (e.g. has spaces). */
   file?: string;
+  /** When the note was created, ISO 8601. */
+  created?: string;
 }
 
 const STORE_KEY = "liteos.stickers";
@@ -105,7 +107,7 @@ function htmlToText(html: string): string {
   return Array.from(doc.body.childNodes).map(walk).join("").replace(/\n{3,}/g, "\n\n").trim();
 }
 
-function normalize(raw: unknown): Sticker | null {
+export function normalizeNote(raw: unknown): Sticker | null {
   if (!raw || typeof raw !== "object") return null;
   const s = raw as Record<string, unknown>;
   // Decorative decals were removed; drop any left over in old storage.
@@ -130,6 +132,7 @@ function normalize(raw: unknown): Sticker | null {
     z: Number.isFinite(Number(s.z)) ? Number(s.z) : undefined,
     order: Number.isFinite(Number(s.order)) ? Number(s.order) : undefined,
     file: typeof s.file === "string" && s.file ? s.file : undefined,
+    created: typeof s.created === "string" && s.created ? s.created : undefined,
   };
 }
 
@@ -139,15 +142,19 @@ export function loadStickers(): Sticker[] {
     if (!raw) return [];
     const arr = JSON.parse(raw);
     if (!Array.isArray(arr)) return [];
-    const list = arr.map(normalize).filter((s): s is Sticker => s !== null);
+    const list = arr.map(normalizeNote).filter((s): s is Sticker => s !== null);
     // Older notes predate stacking; backfill in array order so their creation
     // order is preserved and later notes keep landing on top.
     let z = list.reduce((m, s) => Math.max(m, s.z ?? 0), 0);
     let order = list.reduce((m, s) => Math.max(m, s.order ?? 0), 0);
+    let backfilled = false;
+    const now = new Date().toISOString();
     for (const s of list) {
       if (s.z == null) s.z = ++z;
       if (s.order == null) s.order = ++order;
+      if (s.created == null) { s.created = now; backfilled = true; }
     }
+    if (backfilled) saveStickers(list);
     return list;
   } catch {
     return [];
@@ -246,5 +253,6 @@ export function createNote(color: NoteColor, x: number, y: number, z?: number, o
     h: NOTE_DEFAULT_H,
     z,
     order,
+    created: new Date().toISOString(),
   };
 }

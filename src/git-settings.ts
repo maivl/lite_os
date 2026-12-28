@@ -1,3 +1,5 @@
+import { NOTE_DEFAULT_H, NOTE_DEFAULT_W, type Sticker } from "./stickers";
+
 /**
  * Git settings for notes.
  *
@@ -59,7 +61,102 @@ export function noteFilename(id: string): string {
   return `${id.replace(/[^a-zA-Z0-9._-]/g, "_")}.md`;
 }
 
-/** A note's Markdown source, written to the repo as-is. */
-export function noteToMarkdown(note: { text: string }): string {
-  return note.text;
+/** Metadata carried in a note's YAML front-matter. */
+export interface NoteMeta {
+  id?: string;
+  color?: string;
+  ink?: string;
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
+  pinned?: boolean;
+  onTop?: boolean;
+  stacked?: boolean;
+  archived?: boolean;
+  z?: number;
+  order?: number;
+  created?: string;
+}
+
+const FRONT_MATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+
+const scalar = (v: string): string => (/^[A-Za-z0-9._-]+$/.test(v) ? v : JSON.stringify(v));
+
+const unquote = (v: string): string => {
+  if (v.length >= 2 && v.startsWith('"') && v.endsWith('"')) {
+    try { return JSON.parse(v) as string; } catch { return v.slice(1, -1); }
+  }
+  if (v.length >= 2 && v.startsWith("'") && v.endsWith("'")) return v.slice(1, -1);
+  return v;
+};
+
+/** The metadata a note's front-matter holds. */
+export function stickerMeta(note: Sticker): NoteMeta {
+  return {
+    id: note.id,
+    created: note.created ?? "",
+    color: note.color ?? "paper",
+    ink: note.ink ?? "ink",
+    x: note.x,
+    y: note.y,
+    w: note.w ?? NOTE_DEFAULT_W,
+    h: note.h ?? NOTE_DEFAULT_H,
+    pinned: !!note.pinned,
+    onTop: !!note.onTop,
+    stacked: !!note.stacked,
+    archived: !!note.archived,
+    z: note.z ?? 0,
+    order: note.order ?? 0,
+  };
+}
+
+/** A note's Markdown source: YAML front-matter with its desk state, then the text. */
+export function noteToMarkdown(note: Sticker): string {
+  const m = stickerMeta(note);
+  const lines = [
+    "---",
+    `id: ${scalar(m.id ?? "")}`,
+    `created: ${scalar(m.created ?? "")}`,
+    `color: ${m.color}`,
+    `ink: ${m.ink}`,
+    `x: ${m.x}`,
+    `y: ${m.y}`,
+    `w: ${m.w}`,
+    `h: ${m.h}`,
+    `pinned: ${m.pinned}`,
+    `onTop: ${m.onTop}`,
+    `stacked: ${m.stacked}`,
+    `archived: ${m.archived}`,
+    `z: ${m.z}`,
+    `order: ${m.order}`,
+    "---",
+  ];
+  return `${lines.join("\n")}\n${note.text}`;
+}
+
+const STRING_KEYS = new Set(["id", "color", "ink", "created"]);
+const BOOL_KEYS = new Set(["pinned", "onTop", "stacked", "archived"]);
+const NUM_KEYS = new Set(["x", "y", "w", "h", "z", "order"]);
+
+/** Split a note file into its front-matter metadata and body text. */
+export function parseNoteMarkdown(raw: string): { meta: NoteMeta; text: string } {
+  const m = FRONT_MATTER.exec(raw);
+  if (!m) return { meta: {}, text: raw };
+  const meta: NoteMeta = {};
+  for (const line of m[1].split(/\r?\n/)) {
+    const i = line.indexOf(":");
+    if (i <= 0) continue;
+    const key = line.slice(0, i).trim();
+    const val = unquote(line.slice(i + 1).trim());
+    if (STRING_KEYS.has(key)) (meta as Record<string, unknown>)[key] = val;
+    else if (BOOL_KEYS.has(key)) (meta as Record<string, unknown>)[key] = val === "true";
+    else if (NUM_KEYS.has(key)) {
+      const n = Number(val);
+      if (Number.isFinite(n)) (meta as Record<string, unknown>)[key] = n;
+    }
+  }
+  // A body that opens with a `---` rule but carries no known keys is just text.
+  if (!Object.keys(meta).length) return { meta: {}, text: raw };
+  return { meta, text: raw.slice(m[0].length) };
 }

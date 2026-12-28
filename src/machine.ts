@@ -1,7 +1,7 @@
 import type { TerminalThemeColors } from "@wterm/core";
 import { createTailscaleConfig, handleTailscaleEvent, openTailscaleLogin, setTailscaleEnabled, tailscaleLogout, wantsTailscale, type TailscaleStatus } from "./tailscale";
 import { WISP_CHOICES, hasOwnWispServer, loadWispChoice, saveWispChoice, selectedWispUrl, wispServers } from "./network";
-import { loadGitSettings, noteFilename, noteToMarkdown, saveGitSettings, type GitSettings } from "./git-settings";
+import { loadGitSettings, noteFilename, noteToMarkdown, parseNoteMarkdown, saveGitSettings, stickerMeta, type GitSettings, type NoteMeta } from "./git-settings";
 import {
   gridLayout,
   relayoutStacked,
@@ -21,6 +21,7 @@ import {
   loadStickers,
   nextOrder,
   nextZ,
+  normalizeNote,
   reorderStickers,
   saveStickers,
   type NoteColor,
@@ -102,6 +103,10 @@ export const terminalTheme = (dark: boolean): TerminalThemeColors => ({
 
 const stripAnsi = (s: string): string => s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
 
+/** Value-wise equality, independent of key order or absent optional fields. */
+const sameSticker = (a: Sticker, b: Sticker): boolean =>
+  (Object.keys(a) as (keyof Sticker)[]).every((k) => a[k] === b[k]);
+
 let tabSeq = 0;
 const newPtyId = () => `pty-${++tabSeq}`;
 
@@ -160,6 +165,8 @@ export class Machine extends EventTarget {
   private gitWatch: ReturnType<typeof setInterval> | null = null;
   /** Last seen repo signature; a change here means someone edited a .md file. */
   private gitSignature = "";
+  /** The front-matter metadata as of the last write/pull, per note id. */
+  private gitMeta = new Map<string, NoteMeta>();
   private worker: Worker | null = null;
   private attached = new Set<string>();
   private execPending = new Map<string, { resolve: (r: ExecReply) => void; reject: (e: Error) => void; timer?: ReturnType<typeof setTimeout> }>();
@@ -687,12 +694,14 @@ export class Machine extends EventTarget {
   archiveSticker(id: string): void {
     if (this._editingId === id) this._editingId = null;
     this.patchSticker(id, { archived: true, onTop: false });
+    this.touchGit(id);
   }
 
   /** Put an archived note back on the desk, on top so it is easy to find. */
   restoreSticker(id: string): void {
     const z = nextZ(this._stickers);
     this.patchSticker(id, { archived: false, z });
+    this.touchGit(id);
   }
 
   /** Change a note's stacking order within its current layer or within the stack. */
@@ -860,6 +869,7 @@ export class Machine extends EventTarget {
     const marker = "LITEOS_NOTE_EOF";
     let r = await this.exec(`cat > ${shq(path)} <<'${marker}'\n${body}\n${marker}\n`, { timeout: 15000 });
     if (r.exitCode !== 0) throw new Error(`write ${path}: ${(r.stderr || r.stdout).trim()}`);
+    this.gitMeta.set(id, stickerMeta(s));
     if (this._git.autoCommit) {
       const msg = `note: save ${noteFilename(id)}`;
       r = await this.exec(`cd ${shq(repo)} && git add -A && git commit -q -m ${shq(msg)} || true`, { timeout: 20000 });
@@ -874,6 +884,7 @@ export class Machine extends EventTarget {
     const path = this.notePath(id);
     let r = await this.exec(`rm -f ${shq(path)}`, { timeout: 15000 });
     if (r.exitCode !== 0) throw new Error(`rm ${path}: ${(r.stderr || r.stdout).trim()}`);
+    this.gitMeta.delete(id);
     if (this._git.autoCommit) {
       const msg = `note: remove ${noteFilename(id)}`;
       r = await this.exec(`cd '${repo}' && git add -A && git commit -q -m '${msg}' || true`, { timeout: 20000 });
@@ -956,28 +967,54 @@ export class Machine extends EventTarget {
     // Match a file back to the note that owns it, so a rename-free edit lands
     // on the same sticker instead of creating a twin.
     const byName = new Map<string, Sticker>();
-    for (const s of this._stickers) byName.set(s.file ?? noteFilename(s.id), s);
+    const byId = new Map<string, Sticker>();
+    for (const s of this._stickers) {
+      byName.set(s.file ?? noteFilename(s.id), s);
+      byId.set(s.id, s);
+    }
 
     let changed = 0;
     const next = [...this._stickers];
 
     for (const [file, raw] of byFile) {
-      const text = raw.replace(/\n$/, "");
-      const owner = byName.get(file);
+      const { meta, text: rawText } = parseNoteMarkdown(raw);
+      const text = rawText.replace(/\n$/, "");
+      const owner = byName.get(file) ?? (meta.id ? byId.get(meta.id) : undefined);
       if (owner) {
         const idx = next.findIndex((s) => s.id === owner.id);
-        if (idx >= 0 && next[idx].text !== text) {
-          next[idx] = { ...next[idx], text };
+        if (idx < 0) continue;
+        // Only fields whose front-matter value moved since our last sync are
+        // applied: local layout/style changes stay put until they get written.
+        const prev = this.gitMeta.get(owner.id);
+        const delta: NoteMeta = {};
+        if (prev) {
+          for (const key of Object.keys(meta) as (keyof NoteMeta)[]) {
+            if (meta[key] !== prev[key]) (delta as Record<string, unknown>)[key] = meta[key];
+          }
+        }
+        this.gitMeta.set(owner.id, { ...(prev ?? {}), ...meta });
+        const merged = normalizeNote({ ...next[idx], ...delta, id: owner.id, text });
+        if (merged && !sameSticker(merged, next[idx])) {
+          next[idx] = merged;
           changed++;
         }
         continue;
       }
       // A file no note owns yet: adopt it as a new sticker, keeping the real
       // filename (it may contain characters noteFilename would rewrite).
-      const id = file.replace(/\.md$/i, "") || `file-${Date.now().toString(36)}`;
+      const id = meta.id || file.replace(/\.md$/i, "") || `file-${Date.now().toString(36)}`;
       if (next.some((s) => s.id === id)) continue;
-      const note = this.noteFromFile(id, text);
-      note.file = file === noteFilename(id) ? undefined : file;
+      const n = next.length;
+      const spot = ringSpot(n);
+      const base = {
+        ...createNote(NOTE_COLORS[n % NOTE_COLORS.length].id, spot.x, spot.y, nextZ(next), nextOrder(next)),
+        id,
+        text,
+        file: file === noteFilename(id) ? undefined : file,
+      };
+      const note = normalizeNote({ ...base, ...meta, id, text });
+      if (!note) continue;
+      this.gitMeta.set(id, stickerMeta(note));
       next.push(note);
       changed++;
     }
@@ -986,20 +1023,6 @@ export class Machine extends EventTarget {
     // tracked here; that is the user's choice, so nothing is deleted.
     if (changed) this.commitStickers(next);
     return changed;
-  }
-
-  /** A new note standing in for a .md file that appeared in the repo. */
-  private noteFromFile(id: string, text: string): Sticker {
-    const n = this._stickers.length;
-    const spot = ringSpot(n);
-    return {
-      ...createNote(NOTE_COLORS[n % NOTE_COLORS.length].id, 0.5, 0.5, nextZ(this._stickers), nextOrder(this._stickers)),
-      id,
-      text,
-      x: spot.x,
-      y: spot.y,
-      onTop: false,
-    };
   }
 
   // ── repo watcher (auto-sync of hand-edited .md files) ─────

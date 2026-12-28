@@ -495,6 +495,10 @@ export class Machine extends EventTarget {
     this.worker?.postMessage({ type: "input", data: new TextEncoder().encode(data) });
   }
 
+  consoleResize(cols: number, rows: number): void {
+    this.worker?.postMessage({ type: "resize", cols, rows });
+  }
+
   ptyInput(id: string, data: string): void {
     this.worker?.postMessage({ type: "pty-input", id, data });
   }

@@ -48,6 +48,7 @@ interface BootConfig {
 type Vm = Awaited<ReturnType<typeof createKernel>>;
 
 let vm: Vm | null = null;
+let consoleSize: { cols: number; rows: number } | null = null;
 
 /** Extra terminals: id -> its pty on the guest. */
 const ptys = new Map<string, Pty>();
@@ -201,6 +202,9 @@ ctx.addEventListener("message", async (event: MessageEvent) => {
         const stack = (vm as unknown as { net?: { backend?: NetBackend } }).net;
         if (stack?.backend) stack.backend = withPing(stack.backend);
 
+        // A size from the terminal that mounted during boot lands here.
+        if (consoleSize) vm.resize(consoleSize.cols, consoleSize.rows);
+
         // Seed UTF-8/git defaults off the boot path, once the guest is up.
         void seedGuestDefaults(instance());
 
@@ -212,6 +216,12 @@ ctx.addEventListener("message", async (event: MessageEvent) => {
     }
     case "input": {
       if (vm) vm.write(msg.data);
+      break;
+    }
+
+    case "resize": {
+      consoleSize = { cols: msg.cols, rows: msg.rows };
+      if (vm) vm.resize(msg.cols, msg.rows);
       break;
     }
 

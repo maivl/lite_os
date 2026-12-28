@@ -162,7 +162,13 @@ export class LiteOSTerminal extends WindowElement {
     };
     console.log("[wterm] onData connected", tab.id);
 
-    if (tab.kind === "pty") this.machine.ensurePty(tab.id, term.cols, term.rows);
+    term.onResize = (cols, rows) => {
+      if (tab.kind === "console") this.machine.consoleResize(cols, rows);
+      else this.machine.ptyResize(tab.id, cols, rows);
+    };
+
+    if (tab.kind === "console") this.machine.consoleResize(term.cols, term.rows);
+    else this.machine.ensurePty(tab.id, term.cols, term.rows);
     if (tab.id === this.machine.activeId) {
       term.focus();
       console.log("[wterm] focused", tab.id);
@@ -185,7 +191,8 @@ export class LiteOSTerminal extends WindowElement {
       try { term.fit(); } catch {}
       term.focus();
       const tab = this.machine.tabs.find((t) => t.id === id);
-      if (tab?.kind === "pty") this.machine.ptyResize(id, term.cols, term.rows);
+      if (tab?.kind === "console") this.machine.consoleResize(term.cols, term.rows);
+      else if (tab?.kind === "pty") this.machine.ptyResize(id, term.cols, term.rows);
     }, 60);
   }
 

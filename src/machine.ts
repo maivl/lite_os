@@ -177,6 +177,10 @@ export class Machine extends EventTarget {
   /** Progress won't creep past this until the next boot stage raises it. */
   private bootCeil = 0;
   private disposed = false;
+  private flushOnHide = () => { this.worker?.postMessage({ type: "sync" }); };
+  private onVisibilityHidden = () => {
+    if (document.visibilityState === "hidden") this.flushOnHide();
+  };
 
   get phase() { return this._phase; }
   get bootStatus() { return this._bootStatus; }
@@ -292,6 +296,8 @@ export class Machine extends EventTarget {
     if (this.worker || this.disposed) return;
     const worker = new Worker(new URL("./worker/kernel-worker.ts", import.meta.url), { type: "module" });
     this.worker = worker;
+    window.addEventListener("pagehide", this.flushOnHide);
+    document.addEventListener("visibilitychange", this.onVisibilityHidden);
     let outputBuf = "";
     let bootDone = false;
 
@@ -446,6 +452,8 @@ export class Machine extends EventTarget {
 
   dispose(): void {
     this.disposed = true;
+    window.removeEventListener("pagehide", this.flushOnHide);
+    document.removeEventListener("visibilitychange", this.onVisibilityHidden);
     this.stopBootTicker();
     if (this.bootTimeout) clearTimeout(this.bootTimeout);
     if (this.gitWatch) { clearInterval(this.gitWatch); this.gitWatch = null; }

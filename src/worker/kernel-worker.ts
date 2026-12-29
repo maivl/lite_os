@@ -49,6 +49,30 @@ type Vm = Awaited<ReturnType<typeof createKernel>>;
 
 let vm: Vm | null = null;
 let consoleSize: { cols: number; rows: number } | null = null;
+let syncing = false;
+let syncTimer: ReturnType<typeof setInterval> | null = null;
+let syncSoon: ReturnType<typeof setTimeout> | null = null;
+
+async function syncNow(): Promise<boolean> {
+  if (!vm || syncing || !vm.sync) return false;
+  syncing = true;
+  try {
+    return await vm.sync({ timeout: 1500 });
+  } catch {
+    return false;
+  } finally {
+    syncing = false;
+  }
+}
+
+/** Flush guest disk writes shortly after input, so a quick refresh keeps them. */
+function scheduleSync(delay = 120): void {
+  if (syncSoon) clearTimeout(syncSoon);
+  syncSoon = setTimeout(() => {
+    syncSoon = null;
+    void syncNow();
+  }, delay);
+}
 
 /** Extra terminals: id -> its pty on the guest. */
 const ptys = new Map<string, Pty>();
@@ -113,7 +137,10 @@ async function pumpPty(id: string, pty: Pty): Promise<void> {
       const { done, value } = await reader.read();
       if (done) break;
       const text = decoder.decode(value, { stream: true });
-      if (text) ctx.postMessage({ type: "pty-output", id, text });
+      if (text) {
+        ctx.postMessage({ type: "pty-output", id, text });
+        scheduleSync(200);
+      }
     }
   } catch {
     // The stream errors once the session is gone (closed, reset, exited).
@@ -155,7 +182,10 @@ ctx.addEventListener("message", async (event: MessageEvent) => {
         // panic or oops still shows, dimmed, so a real failure is never silent.
         const router = new ConsoleRouter({
           onUserspace: (why) => ctx.postMessage({ type: "userspace", why }),
-          onUserOutput: (text) => ctx.postMessage({ type: "output", text }),
+          onUserOutput: (text) => {
+            ctx.postMessage({ type: "output", text });
+            scheduleSync(200);
+          },
           onKernelLine: (line, info) => {
             if (info.important) ctx.postMessage({ type: "output", text: `\x1b[2m${line}\x1b[0m\r\n` });
           },
@@ -208,6 +238,7 @@ ctx.addEventListener("message", async (event: MessageEvent) => {
         // Seed UTF-8/git defaults off the boot path, once the guest is up.
         void seedGuestDefaults(instance());
 
+        if (!syncTimer) syncTimer = setInterval(() => void syncNow(), 1000);
         ctx.postMessage({ type: "ready" });
       } catch (err) {
         ctx.postMessage({ type: "error", message: String(err) });
@@ -216,6 +247,8 @@ ctx.addEventListener("message", async (event: MessageEvent) => {
     }
     case "input": {
       if (vm) vm.write(msg.data);
+      const data = msg.data as Uint8Array | undefined;
+      if (data && (data.includes(10) || data.includes(13))) scheduleSync();
       break;
     }
 
@@ -244,6 +277,13 @@ ctx.addEventListener("message", async (event: MessageEvent) => {
     case "pty-input": {
       const pty = ptys.get(msg.id);
       if (pty) pty.write(msg.data);
+      if (msg.data?.includes("\n") || msg.data?.includes("\r")) scheduleSync();
+      break;
+    }
+
+    case "sync": {
+      const ok = await syncNow();
+      ctx.postMessage({ type: "sync-done", ok });
       break;
     }
 
@@ -260,6 +300,7 @@ ctx.addEventListener("message", async (event: MessageEvent) => {
           input: msg.input,
           timeout: msg.timeout,
         });
+        await syncNow();
         ctx.postMessage({ type: "exec-result", id, ok: true, result: res });
       } catch (err) {
         ctx.postMessage({ type: "exec-result", id, ok: false, message: String((err as Error)?.message ?? err) });
